@@ -1,0 +1,17 @@
+#guide-inner-content:has(> my-subs-side[ready]) > :not(my-subs-side),
+#page-manager:has(> my-subs-page[ready]) > :not(my-subs-page),
+ytd-mini-guide-renderer:has(> my-subs-mini[ready]) > :not(my-subs-mini) {
+  display: none !important;
+}
+my-subs-side,
+my-subs-page,
+my-subs-mini {
+  display: block;
+  width: 100%;
+}
+my-subs-page[ready] {
+  min-height: calc(100vh - 60px);
+}
+my-subs-page:not([ready]) {
+  display: none;
+}

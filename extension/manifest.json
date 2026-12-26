@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "我的訂閱分組",
+  "version": "0.1.0",
+  "description": "在 YouTube 整理訂閱頻道、依群組看新片和直播。",
+  "permissions": ["storage"],
+  "host_permissions": ["https://www.youtube.com/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "管理訂閱群組與側欄" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/feed/channels*"],
+      "js": ["channel-rows.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "exclude_matches": ["https://www.youtube.com/embed/*", "https://www.youtube.com/live_chat*"],
+      "js": ["core.js", "youtube.js", "ui.js", "manager.js", "data.js", "app.js"],
+      "css": ["host.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["theme.css"],
+      "matches": ["https://www.youtube.com/*"]
+    }
+  ]
+}

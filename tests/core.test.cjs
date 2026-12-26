@@ -1,0 +1,102 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const core = (global.SubCore = require('../extension/core.js'));
+const yt = require('../extension/youtube.js');
+const channel = (i) => 'UC' + String(i).padStart(22, '0');
+const [a, b, c] = [channel(1), channel(2), channel(3)];
+const clip = (n, time = n) => ({ id: String(n).padStart(11, '0'), kind: 'video', time });
+
+test('group changes never unsubscribe a channel or duplicate membership', () => {
+  const g = core.makeGroup('旅行', [a, b]);
+  const h = core.makeGroup('語言', [a]);
+  core.assign(g, [b, c]);
+  core.assign(g, [a], true);
+  assert.deepEqual(g.ids, [b, c]);
+  assert.deepEqual(h.ids, [a]);
+  assert.deepEqual(core.move([a, b, c], c, a), [c, a, b]);
+});
+test('mixed channels, new count resets per group, hides upcoming and deduplicates', () => {
+  const g = core.makeGroup('旅遊', [a, b]);
+  const cache = { [a]: { items: [clip(1), clip(4)] }, [b]: { items: [clip(1), clip(2), clip(3)] } };
+  const status = { [clip(4).id]: { kind: 'upcoming' }, [clip(3).id]: { kind: 'live' } };
+  const items = core.timeline(g.ids, cache, status);
+  assert.deepEqual(
+    items.map((v) => v.time),
+    [3, 2, 1],
+  );
+  assert.equal(items[0].kind, 'live');
+  g.seen = 1;
+  assert.equal(core.badge(g, 'new', cache, status), '2');
+  g.seen = 3;
+  assert.equal(core.badge(g, 'new', cache, status), '');
+  assert.equal(core.badge(g, 'total', cache, status), '2');
+});
+test('PocketTube group map, import warnings, merge, own backup round trip', () => {
+  const result = core.parseBackup(JSON.stringify({ 旅行: [a, b, b, 'bad'], 語言: [b] }), [{ id: a }]);
+  assert.deepEqual(result.missing, [b]);
+  assert.equal(result.invalid.length, 1);
+  const first = [core.makeGroup('旅行', [c])];
+  const merged = core.mergeGroups(first, result.groups);
+  assert.deepEqual(merged[0].ids, [c, a, b]);
+  assert.deepEqual(first[0].ids, [c]);
+  const restored = core.parseBackup(JSON.stringify({ format: 'my-subscriptions-v1', groups: merged }), []);
+  assert.deepEqual(
+    restored.groups.map((g) => g.ids),
+    [[c, a, b], [b]],
+  );
+  assert.throws(() => core.parseBackup('{"foo":"bad"}', []));
+  assert.throws(() => core.parseBackup('{"test":["https://example.com"]}', []));
+});
+test('subscription page handles channelRenderer and current lockups', () => {
+  const data = {
+    contents: {
+      items: [
+        { channelRenderer: { channelId: a, title: { simpleText: 'A' } } },
+        {
+          lockupViewModel: {
+            contentId: b,
+            metadata: { lockupMetadataViewModel: { title: { content: 'B' } } },
+          },
+        },
+        { continuationItemRenderer: {} },
+      ],
+    },
+  };
+  const parsed = yt.initial('<script>var ytInitialData = ' + JSON.stringify(data) + ';</script>');
+  assert.deepEqual(
+    yt.channelList(parsed).channels.map((c) => c.id),
+    [a, b],
+  );
+  assert.equal(yt.channelList(parsed).more, true);
+  assert.throws(() => yt.initial('<html>login</html>'));
+});
+test('distinguish on air, scheduled, replay, and ordinary videos', () => {
+  const cards = [
+    ['直播', 'LIVE'],
+    ['即將直播', 'DEFAULT'],
+    ['直播時間：3 天前', 'DEFAULT'],
+    ['5:44', 'DEFAULT'],
+  ].map(([label, style], n) => ({
+    videoRenderer: {
+      videoId: clip(n).id,
+      title: { simpleText: 'A' },
+      thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { text: { simpleText: label }, style } }],
+    },
+  }));
+  assert.deepEqual(
+    yt.feedCards(cards).map((v) => v.kind),
+    ['live', 'upcoming', 'replay', 'video'],
+  );
+  assert.equal(yt.kindFrom('300 watching now', ''), 'live');
+  assert.equal(yt.kindFrom('Scheduled for 6pm', ''), 'upcoming');
+});
+test('300 subscriptions across 15 groups', () => {
+  const ids = Array.from({ length: 300 }, (_, n) => channel(n));
+  const cache = Object.fromEntries(
+    ids.map((id, n) => [id, { items: Array.from({ length: 15 }, (_, i) => clip(n * 15 + i)) }]),
+  );
+  const groups = Array.from({ length: 15 }, (_, n) =>
+    core.makeGroup('群組' + n, ids.slice(n * 20, n * 20 + 20)),
+  );
+  assert.equal(groups.flatMap((g) => core.timeline(g.ids, cache)).length, 4500);
+});

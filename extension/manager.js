@@ -1,0 +1,394 @@
+function subscriptionManager(api) {
+  const { el, btn, tool, input, checkbox, select, draggable, surface } = SubUI;
+  const { makeGroup, assign, move, parseBackup, mergeGroups } = SubCore;
+  const { state, save, notify, names, sections, channelLabel, allChannels } = api;
+  const { box, host } = surface('panel');
+  document.body.append(host);
+  const modal = el('dialog');
+  box.append(modal);
+  let current = '',
+    query = '',
+    selected = new Set(),
+    page = 'edit';
+
+  function frame(title, ...body) {
+    modal.replaceChildren(
+      el(
+        'header',
+        'bar',
+        el('h2', 'grow', title),
+        tool('關閉', () => modal.close(), 'close'),
+      ),
+      ...body,
+    );
+    if (!modal.open) modal.showModal();
+  }
+  function groupName(group, back, channel) {
+    const field = input('群組名稱', group?.name);
+    field.maxLength = 100;
+    const error = el('small', 'warn');
+    function commit() {
+      const name = field.value.trim();
+      if (!name || state.groups.some((g) => g.name === name && g.id !== group?.id)) {
+        error.textContent = '請填入尚未使用的群組名稱';
+        return;
+      }
+      if (group) {
+        const existing = state.groups.find((g) => g.id === group.id);
+        if (!existing) {
+          error.textContent = '群組已刪除，請重新開啟管理視窗。';
+          return;
+        }
+        existing.name = name;
+      } else {
+        const fresh = makeGroup(name, channel ? [channel] : []);
+        state.groups.push(fresh);
+        current = fresh.id;
+      }
+      save('groups');
+      if (back) back();
+      else modal.close();
+    }
+    frame(
+      group ? '重新命名' : '新增群組',
+      el(
+        'div',
+        'pad stack',
+        field,
+        error,
+        el('footer', 'bar', btn('取消', back || (() => modal.close())), btn('儲存', commit, null, 'primary')),
+      ),
+    );
+    field.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) commit();
+    };
+    field.focus();
+    field.select();
+  }
+  function quick(id) {
+    const list = el('div', 'stack scroll');
+    for (const g of state.groups)
+      list.append(
+        checkbox(g.name, g.ids.includes(id), (checked) => {
+          const existing = state.groups.find((item) => item.id === g.id);
+          if (!existing) return;
+          assign(existing, [id], !checked);
+          save('groups');
+        }),
+      );
+    frame(
+      channelLabel(id),
+      el(
+        'div',
+        'pad stack',
+        el('small', '', '勾選要加入的群組，可複選'),
+        list,
+        el(
+          'footer',
+          'bar',
+          btn('新增群組', () => groupName(null, () => quick(id), id), 'plus'),
+          btn('完成', () => modal.close(), null, 'primary'),
+        ),
+      ),
+    );
+  }
+
+  function settings() {
+    const content = el('div', 'pad stack');
+    content.append(el('h3', '', '左側面板'), el('small', '', '拖曳或使用箭頭排序，取消勾選即可隱藏。'));
+    for (const [index, key] of state.order.entries()) {
+      function sort(from) {
+        if (!sections.includes(from)) return;
+        state.order = move(state.order, from, key);
+        save('order');
+        render();
+      }
+      const row = el(
+        'div',
+        'bar setting',
+        checkbox(names[key], !state.hidden.includes(key), (checked) => {
+          state.hidden = state.hidden.filter((k) => k !== key);
+          if (!checked) state.hidden.push(key);
+          save('hidden');
+        }),
+        el('span', 'grow'),
+      );
+      if (index) row.append(tool('上移', () => sort(state.order[index - 1]), 'up'));
+      if (index < state.order.length - 1)
+        row.append(tool('下移', () => sort(state.order[index + 1]), 'down'));
+      draggable(row, 'section', key, sort);
+      content.append(row);
+    }
+    content.append(
+      el(
+        'label',
+        'bar',
+        '群組數字',
+        select({ new: '上次開啟後的新片數', total: '頻道數量', off: '不顯示' }, state.counts, (v) => {
+          state.counts = v;
+          save('counts');
+        }),
+      ),
+      el('small', '', '新片數在開啟群組時歸零。播放與觀看紀錄不受影響。'),
+    );
+    return content;
+  }
+  function download() {
+    const data = { format: 'my-subscriptions-v1', groups: state.groups };
+    const link = el('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    link.download = 'my-subscriptions-' + new Date().toISOString().slice(0, 10) + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }
+  function backup() {
+    const preview = el('div', 'stack');
+    const file = input('選擇 JSON 備份', '', 'file');
+    file.accept = '.json,application/json';
+    file.onchange = async () => {
+      preview.replaceChildren();
+      const f = file.files[0];
+      if (!f) return;
+      try {
+        if (f.size > 16 * 1024 * 1024) throw Error('備份超過 16 MB，請檢查檔案。');
+        const { groups, missing, invalid, own } = parseBackup(await f.text(), state.channels);
+        const mode = select(
+          { merge: '合併同名群組，保留原有內容', replace: '取代所有群組，移除舊分類' },
+          'merge',
+          () => {},
+        );
+        const rows = el(
+          'div',
+          'preview',
+          ...groups.map((g) =>
+            el(
+              'details',
+              '',
+              el('summary', '', g.name + ' · ' + g.ids.length + ' 個頻道'),
+              ...g.ids.map((id) => el('div', 'muted', channelLabel(id))),
+            ),
+          ),
+        );
+        preview.append(
+          el('h3', '', (own ? '自有' : 'PocketTube') + ' 備份 · ' + groups.length + ' 個群組'),
+          rows,
+        );
+        if (invalid.length || missing.length) {
+          const details = el(
+            'details',
+            'warn',
+            el(
+              'summary',
+              '',
+              missing.length + ' 個頻道不在訂閱清單，保留 ID。另有 ' + invalid.length + ' 個無效項目會略過。',
+            ),
+          );
+          for (const value of [...missing, ...invalid]) details.append(el('div', '', value));
+          preview.append(details);
+        }
+        preview.append(
+          mode,
+          btn(
+            '確認匯入',
+            () => {
+              if (mode.value === 'replace' && !confirm('確定取代所有群組？建議先匯出原有備份。')) return;
+              state.groups = mergeGroups(mode.value === 'replace' ? [] : state.groups, groups);
+              state.expanded = state.expanded.filter(
+                (key) => key === 'channels' || key === 'groups' || state.groups.some((g) => g.id === key),
+              );
+              save('groups', 'expanded');
+              open('edit');
+              notify('群組已匯入');
+            },
+            null,
+            'primary',
+          ),
+        );
+      } catch (e) {
+        preview.append(
+          el('p', 'warn', e instanceof SyntaxError ? 'JSON 格式錯誤，沒有變更資料。' : e.message),
+        );
+      }
+    };
+    return el(
+      'div',
+      'pad stack',
+      el('div', 'bar', el('h3', 'grow', '備份群組'), btn('匯出 JSON', download, 'export')),
+      el('small', '', '備份只包含群組和頻道 ID，請自行保管。'),
+      el('hr'),
+      el('h3', '', '匯入群組'),
+      el('small', '', '可選擇 PocketTube 或本工具的 JSON 檔。確認前只會預覽。'),
+      file,
+      preview,
+    );
+  }
+  function editor() {
+    const left = el('aside', 'stack');
+    const group = state.groups.find((g) => g.id === current);
+    const all = allChannels();
+    const grouped = new Set(state.groups.flatMap((g) => g.ids));
+    const pick = (id, label, number) =>
+      btn(
+        label + '  ·  ' + number,
+        () => {
+          current = id;
+          selected.clear();
+          query = '';
+          render();
+        },
+        null,
+        'option ' + (current === id ? 'on' : ''),
+      );
+    left.append(
+      btn('新增群組', () => groupName(null, render), 'plus', 'primary'),
+      pick('', '所有頻道', all.length),
+      pick('-', '未分類', all.filter((id) => !grouped.has(id)).length),
+    );
+    for (const g of state.groups) {
+      const b = pick(g.id, g.name, g.ids.length);
+      draggable(b, 'group', g.id, (id) => {
+        api.reorder(id, g.id);
+        render();
+      });
+      left.append(b);
+    }
+    const heading = el(
+      'div',
+      'bar',
+      el('h3', 'grow', group?.name || (current === '-' ? '未分類' : '所有頻道')),
+    );
+    if (group)
+      heading.append(
+        tool('重新命名', () => groupName(group, render), 'edit'),
+        tool(
+          '刪除群組',
+          () => {
+            if (!confirm('刪除「' + group.name + '」？不會取消 YouTube 訂閱。')) return;
+            state.groups = state.groups.filter((g) => g.id !== group.id);
+            state.expanded = state.expanded.filter((key) => key !== group.id);
+            current = '';
+            selected.clear();
+            save('groups', 'expanded');
+            render();
+          },
+          'delete',
+        ),
+      );
+    const search = input('搜尋頻道', query, 'search'),
+      list = el('div', 'list'),
+      actions = el('div', 'actions bar');
+    const target = select(
+      Object.fromEntries(state.groups.map((g) => [g.id, g.name])),
+      group?.id || state.groups[0]?.id,
+      () => {},
+    );
+    target.setAttribute('aria-label', '選擇群組');
+    let visible = [];
+    const change = (remove) => {
+      const g = state.groups.find((g) => g.id === target.value);
+      if (!g || !selected.size) return;
+      assign(g, [...selected], remove);
+      save('groups');
+      selected.clear();
+      render();
+    };
+    function refreshActions() {
+      const checked = visible.length > 0 && visible.every((id) => selected.has(id));
+      actions.replaceChildren(
+        checkbox('全選', checked, (value) => {
+          visible.forEach((id) => (value ? selected.add(id) : selected.delete(id)));
+          update();
+        }),
+        el('small', 'grow', '已選 ' + selected.size),
+      );
+      if (state.groups.length)
+        actions.append(
+          target,
+          btn('加入', () => change(false), null, 'primary'),
+          btn('移出', () => change(true)),
+        );
+    }
+    function update() {
+      visible = all.filter(
+        (id) =>
+          (group ? group.ids.includes(id) : current !== '-' || !grouped.has(id)) &&
+          channelLabel(id).toLowerCase().includes(query.trim().toLowerCase()),
+      );
+      list.replaceChildren();
+      if (!visible.length)
+        list.append(el('p', 'muted', all.length ? '沒有符合的頻道' : '尚未取得頻道，請同步訂閱或匯入備份。'));
+      for (const id of visible) {
+        const row = el(
+          'div',
+          'bar entry',
+          checkbox(channelLabel(id), selected.has(id), (v) => {
+            if (v) selected.add(id);
+            else selected.delete(id);
+            refreshActions();
+          }),
+          el(
+            'small',
+            'grow',
+            state.groups
+              .filter((g) => g.ids.includes(id))
+              .map((g) => g.name)
+              .join('、'),
+          ),
+          tool('編輯分組', () => quick(id), 'settings'),
+        );
+        list.append(row);
+      }
+      refreshActions();
+    }
+    search.oninput = () => {
+      query = search.value;
+      update();
+    };
+    update();
+    const sync = btn(
+      '同步訂閱',
+      async () => {
+        sync.disabled = true;
+        sync.textContent = '同步中…';
+        await api.sync();
+        if (modal.open && page === 'edit') render();
+      },
+      'refresh',
+    );
+    const main = el('main', 'stack', heading, el('div', 'bar', search, sync), actions, list);
+    if (api.message())
+      main.append(
+        el('small', 'warn', api.message(), ' ', SubUI.link('/feed/channels', '', '開啟完整訂閱清單')),
+      );
+    return el('div', 'editor', left, main);
+  }
+  function render() {
+    const tabs = el('div', 'tabs bar');
+    for (const [id, label] of Object.entries({
+      edit: '群組與頻道',
+      settings: '側欄設定',
+      backup: '匯入與備份',
+    })) {
+      tabs.append(
+        btn(
+          label,
+          () => {
+            page = id;
+            render();
+          },
+          null,
+          page === id ? 'on' : '',
+        ),
+      );
+    }
+    frame('訂閱管理', tabs, page === 'edit' ? editor() : page === 'settings' ? settings() : backup());
+  }
+  function open(tab = 'edit') {
+    page = tab;
+    current = '';
+    selected.clear();
+    query = '';
+    render();
+  }
+  return { open, quick, add: () => groupName(null), dialog: modal };
+}
