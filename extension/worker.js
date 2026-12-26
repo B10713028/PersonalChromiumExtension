@@ -1,3 +1,4 @@
+importScripts('core.js', 'kit.js', 'vault.js', 'shelf.js', 'commands.js');
 // One queue for every YouTube tab. Only public channel feeds are fetched here.
 const pending = new Map();
 const waiting = [];
@@ -37,11 +38,4 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   pending.get(id).then(reply);
   return true;
-});
-chrome.action.onClicked.addListener(async (tab) => {
-  try {
-    await chrome.tabs.sendMessage(tab.id, { type: 'manage' });
-  } catch {
-    await chrome.tabs.create({ url: 'https://www.youtube.com/#my-subs/manage' });
-  }
 });

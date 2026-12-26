@@ -1,12 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "我的訂閱分組",
-  "version": "0.1.4",
-  "description": "在 YouTube 整理訂閱頻道、依群組看新片和直播。",
-  "permissions": ["storage"],
+  "name": "個人工具箱",
+  "version": "0.2.0",
+  "description": "收藏與還原分頁、整理 YouTube 訂閱，並在影片旁記下筆記。",
+  "incognito": "not_allowed",
+  "permissions": ["storage", "tabs", "tabGroups", "contextMenus", "favicon", "unlimitedStorage"],
   "host_permissions": ["https://www.youtube.com/*"],
   "background": { "service_worker": "worker.js" },
-  "action": { "default_title": "管理訂閱群組與側欄" },
+  "action": { "default_title": "個人工具箱", "default_popup": "popup.html" },
+  "options_page": "desk.html",
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src https://www.youtube.com; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://www.youtube.com"
+  },
   "content_scripts": [
     {
       "matches": ["https://www.youtube.com/*"],
@@ -33,7 +38,8 @@
         "quick-add.js",
         "live.js",
         "data.js",
-        "app.js"
+        "app.js",
+        "mount-note.js"
       ],
       "css": ["host.css"],
       "run_at": "document_idle"
@@ -41,7 +47,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["theme.css"],
+      "resources": ["theme.css", "note.html"],
       "matches": ["https://www.youtube.com/*"]
     }
   ]

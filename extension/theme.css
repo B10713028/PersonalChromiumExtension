@@ -1,3 +1,4 @@
+:root,
 :host {
   color-scheme: light;
   --base: #fff;
@@ -18,6 +19,7 @@
   text-align: left;
   letter-spacing: normal;
 }
+:root[dark],
 :host-context(html[dark]),
 :host-context(html[darker-dark-theme][dark]) {
   color-scheme: dark;

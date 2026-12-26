@@ -522,9 +522,9 @@
   }
   function navigate() {
     const key = activeView();
-    if (key === 'manage') {
+    if (key === 'manage' || key === 'settings') {
       history.replaceState(null, '', '/');
-      manager.open();
+      manager.open(key === 'settings' ? 'settings' : 'edit');
     } else if (key && key !== previous) {
       count = pageSize;
       window.scrollTo(0, 0);
@@ -590,8 +590,11 @@
   observe();
   for (const event of ['popstate', 'hashchange', 'yt-navigate-finish'])
     window.addEventListener(event, navigate);
-  chrome.runtime.onMessage.addListener((m) => {
-    if (m.type === 'manage') manager.open();
+  chrome.runtime.onMessage.addListener((m, sender, reply) => {
+    if (m.type === 'manage' && sender.id === chrome.runtime.id) {
+      manager.open(m.section === 'settings' ? 'settings' : 'edit');
+      reply(true);
+    }
   });
   const tick = () => data.tick();
   document.addEventListener('visibilitychange', tick);

@@ -1,5 +1,18 @@
 const SubUI = (() => {
   const paths = {
+    kit: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h16v6H4z',
+    note: 'M5 3h14v12l-6 6H5zM13 21v-6h6M8 8h8M8 11h5',
+    tabs: 'M3 7h18v13H3zM7 3h10M3 11h18M7 7v4',
+    open: 'M14 4h6v6M20 4l-10 10M10 5H4v15h15v-6',
+    lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+    unlock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0M12 14v3',
+    undo: 'M9 5 3 11l6 6M3 11h12a5 5 0 0 1 0 10',
+    save: 'M4 4h13l3 3v13H4zM8 4v6h7V4M8 20v-6h8v6',
+    merge: 'M4 4h3c4 0 2 8 6 8h7M4 20h3c4 0 2-8 6-8M16 8l4 4-4 4',
+    copy: 'M8 8h12v13H8zM15 5V3H4v13h1',
+    dots: 'M5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2M12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2M19 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2',
+    pin: 'M8 4h8l-1 7 4 4H5l4-4zM12 15v6',
+    grip: 'M9 5h.1M15 5h.1M9 10h.1M15 10h.1M9 15h.1M15 15h.1M9 20h.1M15 20h.1',
     history: 'M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l3 2',
     playlists: 'M3 5h18M3 10h18M3 15h9M3 20h9M16 14l6 3.5-6 3.5z',
     live: 'M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0',
@@ -79,7 +92,7 @@ const SubUI = (() => {
     const node = el('select');
     for (const [key, label] of Object.entries(options)) node.add(new Option(label, key));
     node.value = initial;
-    node.onchange = () => fn(node.value);
+    if (fn) node.onchange = () => fn(node.value);
     return node;
   }
   function checkbox(label, checked, fn) {
