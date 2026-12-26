@@ -202,12 +202,7 @@ const Kit = (() => {
     }
   }
   function readTabs(raw) {
-    requireValue(
-      raw?.format === 'tabs-saver-export' &&
-        raw.version === 1 &&
-        Array.isArray(raw.groups) &&
-        Array.isArray(raw.folders),
-    );
+    requireValue(Array.isArray(raw?.groups) && Array.isArray(raw.folders));
     const book = empty(),
       ids = new Map();
     let skipped = 0;
@@ -221,6 +216,7 @@ const Kit = (() => {
       requireValue(Array.isArray(g?.tabs));
       const dest = group(g.name, ids.get(g.folderId) || null);
       dest.createdAt = validDate(g.createdAt);
+      if (g.updatedAt != null) dest.updatedAt = validDate(g.updatedAt);
       dest.locked = g.locked === true;
       dest.color = color(g.color);
       for (const n of g.nativeGroups || []) {
@@ -268,41 +264,41 @@ const Kit = (() => {
     };
   }
   function readNotes(raw) {
-    requireValue(raw?.format === 'youtube-video-notes' && raw.version === 1 && Array.isArray(raw.notes));
+    requireValue(Array.isArray(raw));
     const ids = new Set();
-    return raw.notes.map((n) => {
+    return raw.map((n) => {
       const item = note(n);
       requireValue(!ids.has(item.videoId) && item.text.length > 0, '備份中有重複或空白的筆記。');
       ids.add(item.videoId);
       return item;
     });
   }
-  const backup = (format, values) => ({
-    format,
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    ...values,
-  });
   function pack(kind, book, notes, settings, yt) {
-    const tabs = backup('tabs-saver-export', { folders: book.folders, groups: book.groups });
-    const memo = backup('youtube-video-notes', { notes });
-    const subscriptions = { format: 'my-subscriptions-v1', groups: yt.groups };
-    if (kind === 'tabs') return tabs;
-    if (kind === 'notes') return memo;
-    if (kind === 'subscriptions') return subscriptions;
-    const { groups, channels, ...sidebar } = yt;
-    return backup('personal-toolbox', { tabs, notes: memo, subscriptions, settings, sidebar });
+    const parts = {};
+    if (kind === 'tabs' || kind === 'all') parts.tabs = { folders: book.folders, groups: book.groups };
+    if (kind === 'notes' || kind === 'all') parts.notes = notes;
+    if (kind === 'subscriptions' || kind === 'all') parts.subscriptions = { groups: yt.groups };
+    if (kind === 'all') {
+      const { order, hidden, filters, counts, expanded } = yt;
+      parts.sidebar = { order, hidden, filters, counts, expanded };
+      parts.settings = settings;
+    }
+    return SubCore.backup(kind, parts);
   }
   function unpack(raw, channels) {
-    const all = raw?.format === 'personal-toolbox';
+    const kind = SubCore.backupKind(raw);
+    const all = kind === 'all';
     const out = {};
+    if (all || kind === 'tabs') Object.assign(out, readTabs(raw.tabs));
+    if (all || kind === 'notes') out.notes = readNotes(raw.notes);
+    if (all || kind === 'subscriptions') {
+      const parsed = SubCore.parseBackup(raw, channels);
+      out.groups = parsed.groups;
+      out.invalid = parsed.invalid.length;
+      out.missing = parsed.missing.length;
+    }
     if (all) {
-      requireValue(
-        raw.version === 1 &&
-          raw.subscriptions?.format === 'my-subscriptions-v1' &&
-          raw.settings &&
-          raw.sidebar,
-      );
+      requireValue(raw.settings && raw.sidebar);
       const { order, hidden, filters, counts, expanded } = raw.sidebar;
       const { sections, kinds } = SubCore;
       requireValue(
@@ -310,38 +306,25 @@ const Kit = (() => {
           order.length === sections.length &&
           sections.every((k) => order.includes(k)) &&
           Array.isArray(hidden) &&
+          Array.isArray(expanded) &&
           Array.isArray(filters) &&
           filters.length &&
           filters.every((k) => Object.hasOwn(kinds, k)),
       );
       out.settings = prefs(raw.settings);
+      const expandedGroups = new Set(
+        raw.subscriptions.groups.filter((g) => expanded.includes(g.id)).map((g) => g.name),
+      );
       out.sidebar = {
         order,
         hidden: hidden.filter((k) => sections.includes(k)),
         filters,
         counts: ['new', 'total', 'off'].includes(counts) ? counts : 'new',
-        expanded: Array.isArray(expanded) ? expanded.filter((k) => typeof k === 'string') : [],
+        expanded: [
+          ...['groups', 'channels'].filter((k) => expanded.includes(k)),
+          ...out.groups.filter((g) => expandedGroups.has(g.name)).map((g) => g.id),
+        ],
       };
-    }
-    if (all || raw?.format === 'tabs-saver-export') Object.assign(out, readTabs(all ? raw.tabs : raw));
-    if (all || raw?.format === 'youtube-video-notes') out.notes = readNotes(all ? raw.notes : raw);
-    if (all || (!out.book && !out.notes)) {
-      const src = all ? raw.subscriptions : raw;
-      requireValue(!src?.format || src.format === 'my-subscriptions-v1', '備份格式不受支援。');
-      const parsed =
-        src?.format === 'my-subscriptions-v1' && Array.isArray(src.groups) && !src.groups.length
-          ? { groups: [], invalid: [], missing: [] }
-          : SubCore.parseBackup(JSON.stringify(src), channels);
-      out.groups = parsed.groups;
-      out.invalid = parsed.invalid.length;
-      out.missing = parsed.missing.length;
-      if (all)
-        out.sidebar.expanded = out.sidebar.expanded
-          .map((id) => {
-            const i = src.groups.findIndex((g) => g.id === id);
-            return i >= 0 ? out.groups[i]?.id : id;
-          })
-          .filter(Boolean);
     }
     return out;
   }

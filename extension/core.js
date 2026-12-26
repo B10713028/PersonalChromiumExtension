@@ -46,45 +46,43 @@ const SubCore = (() => {
     if (mode === 'total') return String(group.ids.length);
     return String(timeline(group.ids, cache, status).filter((v) => v.time > group.seen).length || '');
   }
-  function parseBackup(text, channels) {
-    const data = JSON.parse(text.replace(/^\uFEFF/, ''));
+  // The YouTube panel and the toolbox use the same file format.
+  const backupKinds = ['all', 'subscriptions', 'tabs', 'notes'];
+  function backup(kind, fields) {
+    if (!backupKinds.includes(kind)) throw Error('未知的備份類型。');
+    return { format: 'personal-toolbox', version: 2, kind, exportedAt: new Date().toISOString(), ...fields };
+  }
+  function backupKind(data) {
+    if (data?.format !== 'personal-toolbox' || data.version !== 2 || !backupKinds.includes(data.kind))
+      throw Error('請選擇個人工具箱 0.2.1 或更新版本匯出的 JSON 備份。');
+    return data.kind;
+  }
+  function parseBackup(data, channels) {
+    if (!['subscriptions', 'all'].includes(backupKind(data)) || !Array.isArray(data.subscriptions?.groups))
+      throw Error('這份備份沒有訂閱群組。');
     const known = new Set(channels.map((c) => c.id));
-    const own = data?.format === 'my-subscriptions-v1';
-    const source =
-      own ||
-      (data?.groups && !Array.isArray(data.groups)) ||
-      (Array.isArray(data?.groups) && typeof data.groups[0] === 'object')
-        ? data.groups
-        : data;
-    if (!source || typeof source !== 'object') throw Error('無法辨識備份格式');
-    const rows = Array.isArray(source)
-      ? source.map((g) => [g.name ?? g.title, g.ids ?? g.channels])
-      : Object.entries(source).filter(([, v]) => Array.isArray(v));
     const groups = [],
       invalid = [],
       missing = new Set();
-    for (const [index, [rawName, members]] of rows.entries()) {
-      const name = nameOf(rawName);
-      if (!name || !Array.isArray(members)) throw Error('缺少群組名稱或頻道清單');
+    for (const entry of data.subscriptions.groups) {
+      const name = typeof entry?.name === 'string' && nameOf(entry.name);
+      if (!name || !Array.isArray(entry.ids)) throw Error('缺少群組名稱或頻道清單');
       const ids = [];
-      for (const member of members) {
-        const id = typeof member === 'string' ? member : (member?.id ?? member?.channelId);
-        if (!channelId.test(id)) invalid.push(name + ' · ' + String(id ?? '未知項目').slice(0, 80));
+      for (const id of entry.ids) {
+        if (typeof id !== 'string' || !channelId.test(id))
+          invalid.push(name + ' · ' + String(id ?? '未知項目').slice(0, 80));
         else {
           ids.push(id);
           if (!known.has(id)) missing.add(id);
         }
       }
-      if (members.length && !ids.length) continue;
+      if (entry.ids.length && !ids.length) continue;
       const group = makeGroup(name, ids);
-      if (own) {
-        const seen = source[index]?.seen;
-        if (Number.isFinite(seen) && seen > 0 && seen <= Date.now()) group.seen = seen;
-      }
+      if (Number.isFinite(entry.seen) && entry.seen > 0 && entry.seen <= Date.now()) group.seen = entry.seen;
       groups.push(group);
     }
-    if (!groups.length) throw Error('找不到可匯入的群組，請選擇群組 JSON 備份。');
-    return { groups, invalid, missing: [...missing], own };
+    if (!groups.length && invalid.length) throw Error('找不到有效的訂閱群組。');
+    return { groups, invalid, missing: [...missing] };
   }
   function mergeGroups(previous, incoming) {
     const result = structuredClone(previous);
@@ -107,6 +105,8 @@ const SubCore = (() => {
     assign,
     timeline,
     badge,
+    backup,
+    backupKind,
     parseBackup,
     mergeGroups,
   };

@@ -258,53 +258,51 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     await shot(desk, 'notes');
     await menu('匯入與備份');
     const fixture = async (raw) => {
-      await desk
-        .locator('input[type=file]')
-        .setInputFiles({
-          name: 'example.json',
-          mimeType: 'application/json',
-          buffer: Buffer.from(JSON.stringify(raw)),
-        });
+      await desk.locator('input[type=file]').setInputFiles({
+        name: 'example.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(raw)),
+      });
       await by(desk, '確認匯入').waitFor();
     };
-    const oldNotes = {
-      format: 'youtube-video-notes',
-      version: 1,
+    const noteFile = {
+      ...(await send('export', { kind: 'notes' })),
       notes: [
         { videoId: '00000000001', text: '舊筆記', updatedAt: 23456 },
         { videoId: '00000000003', text: '匯入的內容', updatedAt: 34567 },
       ],
     };
-    await fixture(oldNotes);
+    await fixture(noteFile);
     assert.equal((await send('notes')).length, 2);
     await menu('確認匯入');
     await desk.getByText('已完成匯入').waitFor();
     const merged = await send('notes');
     assert.equal(merged.length, 3);
     assert.equal(merged.find((n) => n.videoId === '00000000001').text, '由管理頁更新');
-    const oldTabs = {
-      format: 'tabs-saver-export',
-      version: 1,
-      folders: [{ name: '原始分類', id: 'a' }],
-      groups: [
-        {
-          name: '舊分頁',
-          id: 'b',
-          folderId: 'a',
-          nativeGroups: [],
-          locked: true,
-          color: 'red',
-          tabs: [{ url: 'https://docs.example/old', title: '舊網頁', pinned: true }],
-        },
-      ],
+    const tabFile = {
+      ...(await send('export', { kind: 'tabs' })),
+      tabs: {
+        folders: [{ name: '原始分類', id: 'a' }],
+        groups: [
+          {
+            name: '舊分頁',
+            id: 'b',
+            folderId: 'a',
+            nativeGroups: [],
+            locked: true,
+            color: 'red',
+            tabs: [{ url: 'https://docs.example/old', title: '舊網頁', pinned: true }],
+          },
+        ],
+      },
     };
-    await fixture(oldTabs);
+    await fixture(tabFile);
     await menu('確認匯入');
     await desk.getByText('已完成匯入').waitFor();
     const all = await send('export', { kind: 'all' });
     assert.equal(all.subscriptions.groups[0].name, '原本的訂閱');
     assert.equal(all.tabs.groups.at(-1).folderId, all.tabs.folders.at(-1).id);
-    assert.equal(all.notes.notes.length, 3);
+    assert.equal(all.notes.length, 3);
     assert.deepEqual(all.settings.exclude, ['keep.example']);
     const download = desk.waitForEvent('download');
     await menu('匯出 JSON');
@@ -324,7 +322,13 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     assert.equal((await send('notes')).length, 3);
     await assert.rejects(
       send('import', {
-        raw: { ...oldNotes, notes: [oldNotes.notes[0], oldNotes.notes[0]] },
+        raw: { ...noteFile, notes: [noteFile.notes[0], noteFile.notes[0]] },
+        mode: 'replace',
+      }),
+    );
+    await assert.rejects(
+      send('import', {
+        raw: { format: 'youtube-video-notes', version: 1, notes: [] },
         mode: 'replace',
       }),
     );
@@ -341,7 +345,7 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     }
     assert.deepEqual(errors, []);
     console.log(
-      'PASS video changes, persisted edits, isolation, live/replay, font size, library search/edit/delete, previews, legacy imports, full backup download and restore, responsive layout',
+      'PASS video changes, persisted edits, isolation, live/replay, font size, library search/edit/delete, previews, toolbox imports, full backup download and restore, responsive layout',
     );
 
     await send('settings', { settings: { close: true } });

@@ -206,10 +206,10 @@ function subscriptionManager(api) {
     return content;
   }
   function download() {
-    const data = { format: 'my-subscriptions-v1', groups: state.groups };
+    const data = SubCore.backup('subscriptions', { subscriptions: { groups: state.groups } });
     const link = el('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-    link.download = 'my-subscriptions-' + new Date().toISOString().slice(0, 10) + '.json';
+    link.download = 'toolbox-subscriptions-' + new Date().toISOString().slice(0, 10) + '.json';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
@@ -223,12 +223,13 @@ function subscriptionManager(api) {
       if (!f) return;
       try {
         if (f.size > 16 * 1024 * 1024) throw Error('備份超過 16 MB，請檢查檔案。');
-        const { groups, missing, invalid, own } = parseBackup(await f.text(), state.channels);
-        const mode = select(
-          { merge: '合併同名群組，保留原有內容', replace: '取代所有群組，移除舊分類' },
-          'merge',
-          () => {},
-        );
+        const data = JSON.parse((await f.text()).replace(/^\uFEFF/, ''));
+        if (SubCore.backupKind(data) !== 'subscriptions')
+          throw Error('請在個人工具箱的「匯入與備份」使用完整備份，這裡只接受訂閱群組備份。');
+        const { groups, missing, invalid } = parseBackup(data, state.channels);
+        const choices = { merge: '合併同名群組，保留原有內容' };
+        if (!invalid.length) choices.replace = '取代所有群組，移除舊分類';
+        const mode = select(choices, 'merge', () => {});
         const rows = el(
           'div',
           'preview',
@@ -241,10 +242,7 @@ function subscriptionManager(api) {
             ),
           ),
         );
-        preview.append(
-          el('h3', '', (own ? '自有' : 'PocketTube') + ' 備份 · ' + groups.length + ' 個群組'),
-          rows,
-        );
+        preview.append(el('h3', '', '訂閱群組備份 · ' + groups.length + ' 個群組'), rows);
         if (invalid.length || missing.length) {
           const details = el(
             'details',
@@ -289,7 +287,7 @@ function subscriptionManager(api) {
       el('small', '', '備份只包含群組和頻道 ID，請自行保管。'),
       el('hr'),
       el('h3', '', '匯入群組'),
-      el('small', '', '可選擇 PocketTube 或本工具的 JSON 檔。確認前只會預覽。'),
+      el('small', '', '請選擇個人工具箱匯出的訂閱群組 JSON 備份。確認前只會預覽。'),
       file,
       preview,
     );

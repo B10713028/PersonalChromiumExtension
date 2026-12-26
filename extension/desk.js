@@ -529,7 +529,7 @@
         'section',
         'paper pad stack',
         heading('從檔案匯入'),
-        dim('支援個人工具箱、Tabs Saver、YouTube Video Notes 和訂閱群組備份。選檔後可先預覽。'),
+        dim('選擇個人工具箱的完整或個別 JSON 備份，確認前會先顯示預覽。'),
         file,
         preview,
       ),
@@ -576,7 +576,7 @@
         if (data.groups)
           fields.push('訂閱群組 · ' + data.groups.length + ' 個，' + data.missing + ' 個頻道未在目前訂閱中');
         const bad = (data.skipped || 0) + (data.invalid || 0);
-        const choices = { merge: '合併並保留現有筆記' };
+        const choices = { merge: data.notes ? '合併並保留現有筆記' : '合併並保留現有資料' };
         if (data.notes) choices.overwrite = '合併並更新同一影片的筆記';
         if (!bad) choices.replace = '取代檔案涵蓋的資料';
         const mode = picker(choices, 'merge', '匯入方式');

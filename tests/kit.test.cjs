@@ -45,31 +45,53 @@ test('native groups with the same key remain distinct across merge, move, and de
   assert.equal(a.nativeGroups.length, 1);
 });
 test('imports validate individual URLs and do not reuse backup IDs or override preferences', () => {
-  const old = {
-    format: 'tabs-saver-export',
-    version: 1,
+  const data = SubCore.backup('tabs', {
     settings: { close: false },
-    folders: [{ name: 'F', id: 'old' }],
-    groups: [
-      {
-        id: 'g',
-        folderId: 'old',
-        name: 'A',
-        tabs: [
-          { id: 'tab', url: 'https://one.example/' },
-          { id: 'bad', url: 'brave://settings' },
-        ],
-      },
-    ],
-  };
-  const result = kit.unpack(old, []);
+    tabs: {
+      folders: [{ name: 'F', id: 'old' }],
+      groups: [
+        {
+          id: 'g',
+          folderId: 'old',
+          name: 'A',
+          updatedAt: 12345,
+          tabs: [
+            { id: 'tab', url: 'https://one.example/' },
+            { id: 'bad', url: 'brave://settings' },
+          ],
+        },
+      ],
+    },
+  });
+  const result = kit.unpack(data, []);
   assert.equal(result.skipped, 1);
   assert.equal(result.settings, undefined);
   const { folders, groups } = result.book;
   assert.equal(groups[0].folderId, folders[0].id);
+  assert.equal(groups[0].updatedAt, 12345);
   assert.notEqual(folders[0].id, 'old');
   assert.notEqual(groups[0].tabs[0].id, 'tab');
-  assert.throws(() => kit.unpack({ ...old, version: 999 }, []));
+  assert.throws(() => kit.unpack({ ...data, version: 999 }, []));
+});
+test('only current toolbox backups are accepted', () => {
+  for (const raw of [
+    { format: 'youtube-video-notes', version: 1, notes: [] },
+    { format: 'tabs-saver-export', version: 1, folders: [], groups: [] },
+    { format: 'my-subscriptions-v1', groups: [] },
+    { 旅行: ['UC' + '3'.repeat(22)] },
+    { ...kit.pack('all', kit.empty(), [], kit.defaultPrefs(), SubCore.defaults()), version: 1 },
+  ])
+    assert.throws(() => kit.unpack(raw, []), /個人工具箱/);
+  for (const [kind, key] of [
+    ['notes', 'notes'],
+    ['tabs', 'book'],
+    ['subscriptions', 'groups'],
+  ]) {
+    const data = kit.pack(kind, kit.empty(), [], kit.defaultPrefs(), SubCore.defaults());
+    assert.equal(data.kind, kind);
+    assert.equal(data.version, 2);
+    assert.deepEqual(kit.unpack(data, [])[key], key === 'book' ? kit.empty() : []);
+  }
 });
 test('full backups cover settings, notes, sidebar and subscription groups without the subscription cache', () => {
   const yt = SubCore.defaults();
@@ -83,7 +105,7 @@ test('full backups cover settings, notes, sidebar and subscription groups withou
   assert.equal(parsed.settings.font, 24);
   assert.equal(parsed.sidebar.expanded[0], parsed.groups[0].id);
   assert.deepEqual(parsed.notes, notes);
-  assert.throws(() => kit.unpack({ ...data, notes: { ...data.notes, notes: [...notes, ...notes] } }, []));
+  assert.throws(() => kit.unpack({ ...data, notes: [...notes, ...notes] }, []));
 });
 test('notes over the limit and invalid video ids cannot replace saved text', () => {
   assert.throws(() => kit.note({ videoId: '123', text: 'fail' }));

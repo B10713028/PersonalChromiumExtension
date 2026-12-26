@@ -131,14 +131,29 @@ for (const [i, id] of ids.entries()) {
       .locator('input[type=file]')
       .setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{') });
     await dialog.getByText(/JSON 格式錯誤/).waitFor();
+    await dialog.locator('input[type=file]').setInputFiles({
+      name: 'old.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ 工具: [ids[0], ids[3]] })),
+    });
+    await dialog.getByText(/請選擇個人工具箱 0\.2\.1/).waitFor();
+    assert.equal(await dialog.getByText('確認匯入').count(), 0);
     assert.equal(await sw.evaluate(async () => (await chrome.storage.local.get('groups')).groups.length), 15);
-    await dialog
-      .locator('input[type=file]')
-      .setInputFiles({
-        name: 'test.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(JSON.stringify({ 工具: [ids[0], ids[3]] })),
-      });
+    const download = page.waitForEvent('download');
+    await dialog.getByText('匯出 JSON').click();
+    const exported = JSON.parse(require('node:fs').readFileSync(await (await download).path(), 'utf8'));
+    assert.equal(exported.kind, 'subscriptions');
+    assert.equal(exported.subscriptions.groups.length, 15);
+    await dialog.locator('input[type=file]').setInputFiles({
+      name: 'test.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          ...exported,
+          subscriptions: { groups: [{ name: '工具', ids: [ids[0], ids[3]] }] },
+        }),
+      ),
+    });
     await dialog.getByText('確認匯入').click();
     await dialog.getByRole('button', { name: '關閉' }).click();
     await page.reload();

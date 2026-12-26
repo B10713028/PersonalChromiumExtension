@@ -31,21 +31,29 @@ test('mixed channels, new count resets per group, hides upcoming and deduplicate
   assert.equal(core.badge(g, 'new', cache, status), '');
   assert.equal(core.badge(g, 'total', cache, status), '2');
 });
-test('PocketTube group map, import warnings, merge, own backup round trip', () => {
-  const result = core.parseBackup(JSON.stringify({ 旅行: [a, b, b, 'bad'], 語言: [b] }), [{ id: a }]);
+test('subscription import warnings, merge and backup round trip', () => {
+  const backup = (groups) => core.backup('subscriptions', { subscriptions: { groups } });
+  const result = core.parseBackup(
+    backup([
+      { name: '旅行', ids: [a, b, b, 'bad'] },
+      { name: '語言', ids: [b] },
+    ]),
+    [{ id: a }],
+  );
   assert.deepEqual(result.missing, [b]);
   assert.equal(result.invalid.length, 1);
   const first = [core.makeGroup('旅行', [c])];
   const merged = core.mergeGroups(first, result.groups);
   assert.deepEqual(merged[0].ids, [c, a, b]);
   assert.deepEqual(first[0].ids, [c]);
-  const restored = core.parseBackup(JSON.stringify({ format: 'my-subscriptions-v1', groups: merged }), []);
+  const restored = core.parseBackup(backup(merged), []);
   assert.deepEqual(
     restored.groups.map((g) => g.ids),
     [[c, a, b], [b]],
   );
-  assert.throws(() => core.parseBackup('{"foo":"bad"}', []));
-  assert.throws(() => core.parseBackup('{"test":["https://example.com"]}', []));
+  assert.throws(() => core.parseBackup({ 旅行: [a] }, []));
+  assert.throws(() => core.parseBackup({ format: 'my-subscriptions-v1', groups: merged }, []));
+  assert.throws(() => core.parseBackup(backup([{ name: '旅行', ids: ['bad'] }]), []));
 });
 test('subscription page handles channelRenderer and current lockups', () => {
   const data = {

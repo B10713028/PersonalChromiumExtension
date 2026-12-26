@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "個人工具箱",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "收藏與還原分頁、整理 YouTube 訂閱，並在影片旁記下筆記。",
   "incognito": "not_allowed",
   "permissions": ["storage", "tabs", "tabGroups", "contextMenus", "favicon", "unlimitedStorage"],
