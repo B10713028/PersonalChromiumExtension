@@ -11,7 +11,7 @@ const avatar = 'https://yt3.ggpht.com/mock-avatar';
 const channels = ids.map((channelId, i) => ({
   channelRenderer: {
     channelId,
-    title: { simpleText: '頻道 ' + (i + 1) },
+    title: { simpleText: i === 0 ? 'EPG' : i === 100 ? 'Go Go' : '頻道 ' + (i + 1) },
     navigationEndpoint: { browseEndpoint: { canonicalBaseUrl: '/@test' + i } },
     thumbnail: { thumbnails: [{ width: 48, url: avatar }] },
   },
@@ -41,7 +41,14 @@ function appendRows(to) {
     const row=document.createElement('ytd-channel-renderer');
     row.data=items[total].channelRenderer;
     row.style='display:block;height:35px';
-    row.innerHTML='<a href="/@test'+total+'"><h3>'+row.data.title.simpleText+'</h3></a>';
+    const name=row.data.title.simpleText;
+    row.innerHTML='<a href="/@test'+total+'"><h3>'+name+'<span hidden>'+name+'</span></h3></a>';
+    if(total===100) row.data={...row.data,title:{runs:[{text:'Go '},{text:'Go'}]}};
+    if(total===299) {
+      row.querySelector('a').href='/channel/'+row.data.channelId;
+      row.innerHTML+='<img src="${avatar}">';
+      row.data=null;
+    }
     end.before(row);
   }
   if(total===300) end.remove();
@@ -72,7 +79,13 @@ const groups = Array.from({ length: 15 }, (_, i) => ({
   ids: [ids[i]],
   seen: 1,
 }));
-const prefs = { groups, expanded: ['channels'] };
+const prefs = {
+  groups,
+  expanded: ['channels'],
+  channels: [{ id: ids[0], name: 'EPGEPG' }],
+  synced: Date.now(),
+  syncInfo: { version: 2 },
+};
 for (const [i, id] of ids.slice(0, 15).entries())
   prefs['feed:' + id] = {
     at: Date.now(),
@@ -144,6 +157,12 @@ const image =
       ids,
     );
     assert.ok(values.every((c) => c.avatar === avatar));
+    assert.deepEqual(
+      values.map((c) => c.name),
+      channels.map((c) => c.channelRenderer.title.simpleText),
+    );
+    assert.equal(await side.locator('.channelList .channel .clip').first().textContent(), 'EPG');
+    assert.equal(await side.locator('.channelList .channel .clip').nth(100).textContent(), 'Go Go');
     fail = true;
     await side.locator('[title=同步訂閱]').click();
     await status.filter({ hasText: '重試' }).waitFor();

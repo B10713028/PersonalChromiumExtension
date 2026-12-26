@@ -163,6 +163,7 @@ const SubYT = (() => {
   // Additional rows that YouTube renders after the user scrolls the native list.
   function visibleChannels(known, doc = document) {
     const handles = new Map(known.filter((c) => c.handle).map((c) => [c.handle, c.id]));
+    const names = new Map(known.map((c) => [c.id, c.name]));
     const result = new Map();
     for (const row of doc.querySelectorAll(
       'ytd-browse:not([hidden]) ytd-channel-renderer, ytd-browse:not([hidden]) yt-lockup-view-model',
@@ -174,9 +175,12 @@ const SubYT = (() => {
         row.querySelector('a[href^="/channel/"]')?.getAttribute('href').split('/')[2] ||
         row.querySelector('[data-channel-external-id]')?.dataset.channelExternalId ||
         (handle && handles.get(handle));
+      // A title container can also hold a hidden copy of the name for the tooltip.
       const name =
-        row.querySelector('#channel-title, #text.ytd-channel-name, h3')?.textContent.trim() ||
-        link?.textContent.trim();
+        names.get(id) ||
+        row.querySelector('#channel-title #text, #text.ytd-channel-name, h3 a')?.innerText.trim() ||
+        row.querySelector('#channel-title, h3')?.innerText.trim() ||
+        link?.innerText.trim();
       const img = row.querySelector('img');
       if (channelId.test(id) && name)
         mergeChannel(result, { id, name, handle, avatar: img?.currentSrc || img?.src });

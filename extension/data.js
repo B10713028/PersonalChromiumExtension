@@ -6,6 +6,7 @@ async function subscriptionData(redraw, notify) {
     cache = Object.create(null);
   const params = Object.keys(state);
   const ttl = 15 * 60 * 1000;
+  const syncVersion = 3;
   const retry = new Map(),
     queue = new Set(),
     active = new Set();
@@ -67,7 +68,7 @@ async function subscriptionData(redraw, notify) {
       }
       state.channels = [...map.values()];
       state.synced = Date.now();
-      subs = { note: '', more: false, version: 2 };
+      subs = { note: '', more: false, version: syncVersion };
       await persist({ channels: state.channels, synced: state.synced, syncInfo: subs });
       if (manual) notify('已取得 ' + state.channels.length + ' 個訂閱頻道');
     } catch (e) {
@@ -105,7 +106,7 @@ async function subscriptionData(redraw, notify) {
   }
   function collectRows(extra = []) {
     if (location.pathname !== '/feed/channels') return;
-    const rows = [...extra, ...SubYT.visibleChannels(state.channels)];
+    const rows = [...SubYT.visibleChannels(state.channels), ...extra];
     if (!rows.length) return;
     const map = new Map(state.channels.map((c) => [c.id, c]));
     for (const c of rows) SubYT.mergeChannel(map, c);
@@ -225,7 +226,10 @@ async function subscriptionData(redraw, notify) {
   function tick(isLive) {
     if (document.hidden || !chrome.runtime?.id) return;
     const now = Date.now();
-    if ((subs.version !== 2 || subs.more || now - state.synced > ttl) && now - (subs.tried || 0) > ttl) {
+    if (
+      (subs.version !== syncVersion || subs.more || now - state.synced > ttl) &&
+      now - (subs.tried || 0) > ttl
+    ) {
       subs.tried = now;
       sync(false);
     }

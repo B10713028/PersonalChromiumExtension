@@ -12,7 +12,7 @@
       const id = info?.channelId || info?.contentId;
       const name =
         info?.title?.simpleText ||
-        info?.title?.runs?.[0]?.text ||
+        info?.title?.runs?.map((part) => part.text).join('') ||
         info?.metadata?.lockupMetadataViewModel?.title?.content;
       const src =
         info?.thumbnail?.thumbnails?.[0]?.url ||
