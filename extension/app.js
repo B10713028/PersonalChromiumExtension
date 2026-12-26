@@ -1,4 +1,4 @@
-(async () => {
+async function startSubscriptions(signal) {
   'use strict';
   const { el, icon, btn, tool, link, input, surface, draggable, dropTarget } = SubUI;
   const { kinds, move, sections, assign, timeline, badge } = SubCore;
@@ -15,7 +15,7 @@
   };
   const home = '/#my-subs/';
   const pageSize = 36;
-  const layout = subscriptionLayout(page.host);
+  const layout = subscriptionLayout(page.host, signal);
   const path = { history: '/feed/history', playlists: '/feed/playlists', live: home + 'live' };
   let timer,
     renderTimer,
@@ -29,6 +29,7 @@
   const activeView = () =>
     location.pathname === '/' && location.hash.startsWith('#my-subs/') ? location.hash.slice(9) : '';
   const askRender = (feedUpdate = false) => {
+    if (signal.aborted) return;
     // Batch nearby channel responses without delaying the first results.
     const delay = feedUpdate && view?.grid.childElementCount ? 350 : 150;
     renderTimer ||= setTimeout(() => {
@@ -37,12 +38,14 @@
     }, delay);
   };
   function notify(message) {
+    if (signal.aborted) return;
     toast.box.textContent = message;
     document.body.append(toast.host);
     clearTimeout(timer);
     timer = setTimeout(() => toast.host.remove(), 3500);
   }
-  const data = await subscriptionData(askRender, notify);
+  const data = await subscriptionData(askRender, notify, signal);
+  if (signal.aborted) return;
   const { state, save, cache, live, channelLabel } = data;
   function reorder(id, to) {
     if (!state.groups.some((g) => g.id === id)) return;
@@ -53,8 +56,8 @@
     );
     save('groups');
   }
-  const manager = subscriptionManager({ ...data, names, sections, notify, reorder });
-  const updateShortcut = subscriptionShortcut(data, manager);
+  const manager = subscriptionManager({ ...data, names, sections, notify, reorder }, signal);
+  const updateShortcut = subscriptionShortcut(data, manager, signal);
   function collapseDrawer() {
     if (
       !document.querySelector('ytd-app[guide-persistent-and-visible]') &&
@@ -90,7 +93,7 @@
       navigate();
       window.scrollTo(0, 0);
     },
-    true,
+    { capture: true, signal },
   );
   function localLink(key, cls, ...parts) {
     const a = link(home + key, cls, ...parts);
@@ -577,27 +580,32 @@
     );
   }
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  document.addEventListener('my-subs-rows', (e) => {
-    if (location.pathname !== '/feed/channels' || typeof e.detail !== 'string' || e.detail.length > 500000)
-      return;
-    try {
-      const rows = JSON.parse(e.detail);
-      if (Array.isArray(rows)) data.collectRows(rows.filter((c) => typeof c?.id === 'string'));
-    } catch {
-      /* Ignore malformed page data. */
-    }
-  });
+  document.addEventListener(
+    'my-subs-rows',
+    (e) => {
+      if (location.pathname !== '/feed/channels' || typeof e.detail !== 'string' || e.detail.length > 500000)
+        return;
+      try {
+        const rows = JSON.parse(e.detail);
+        if (Array.isArray(rows)) data.collectRows(rows.filter((c) => typeof c?.id === 'string'));
+      } catch {
+        /* Ignore malformed page data. */
+      }
+    },
+    { signal },
+  );
   observe();
   for (const event of ['popstate', 'hashchange', 'yt-navigate-finish'])
-    window.addEventListener(event, navigate);
-  chrome.runtime.onMessage.addListener((m, sender, reply) => {
+    window.addEventListener(event, navigate, { signal });
+  function onManage(m, sender, reply) {
     if (m.type === 'manage' && sender.id === chrome.runtime.id) {
       manager.open(m.section === 'settings' ? 'settings' : 'edit');
       reply(true);
     }
-  });
+  }
+  chrome.runtime.onMessage.addListener(onManage);
   const tick = () => data.tick();
-  document.addEventListener('visibilitychange', tick);
+  document.addEventListener('visibilitychange', tick, { signal });
   navigate();
   data.classifyStreams();
   tick();
@@ -608,4 +616,14 @@
     }
     tick();
   }, 60000);
-})();
+  signal.addEventListener('abort', () => {
+    observer.disconnect();
+    chrome.runtime.onMessage.removeListener(onManage);
+    clearInterval(clock);
+    clearTimeout(renderTimer);
+    clearTimeout(channelPageTimer);
+    clearTimeout(timer);
+    for (const item of [side, mini, page, toast]) item.host.remove();
+    if (activeView()) history.replaceState(history.state, '', '/');
+  });
+}

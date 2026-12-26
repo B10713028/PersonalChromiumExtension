@@ -13,8 +13,9 @@ function videoAt(tab) {
   return SubCore.videoId.test(id) ? id : '';
 }
 async function menus() {
-  const { book } = await Vault.list();
+  const { book, features } = await Vault.list();
   await new Promise((resolve) => chrome.contextMenus.removeAll(resolve));
+  if (!features.tabs) return;
   const contexts = ['page', 'action'];
   for (const [id, title] of Object.entries({
     one: '儲存目前分頁',
@@ -48,6 +49,9 @@ async function command(m, sender) {
   const popup = source === chrome.runtime.getURL('popup.html');
   const ok = Kit.requireValue;
   ok(sender.id === chrome.runtime.id && !sender.tab?.incognito && (desk || popup || panel), '來源不符');
+  if (panel || ['write', 'titles'].includes(m.action)) ok((await Vault.features()).notes, '影片筆記已關閉');
+  if (['capture', 'restore', 'change'].includes(m.action))
+    ok((await Vault.features()).tabs, '分頁管理已關閉');
   if (panel) {
     const id = videoAt(sender.tab);
     ok(id && sender.frameId > 0, '請在影片頁面使用筆記');
@@ -55,7 +59,7 @@ async function command(m, sender) {
       return {
         id,
         tab: sender.tab.id,
-        title: Kit.clean(sender.tab.title?.replace(/ - YouTube$/, ''), 500),
+        title: tabTitle(sender.tab.title),
         ...(await Vault.panel(id)),
       };
     }
@@ -88,6 +92,17 @@ async function command(m, sender) {
       return;
     case 'settings':
       return Vault.settings(m.settings);
+    case 'feature': {
+      const features = await Vault.features();
+      ok(Object.hasOwn(features, m.key) && typeof m.enabled === 'boolean');
+      features[m.key] = m.enabled;
+      await chrome.storage.local.set({ features });
+      if (m.key === 'tabs') await menus();
+      return features;
+    }
+    case 'titles':
+      refreshTitles();
+      return;
     case 'notes':
       return Vault.notes();
     case 'write': {
@@ -102,6 +117,7 @@ async function command(m, sender) {
       await menus();
       return;
     case 'subscriptions': {
+      ok((await Vault.features()).subscriptions, '訂閱管理已關閉');
       const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       if (active?.url?.startsWith('https://www.youtube.com/')) {
         try {
@@ -132,6 +148,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab || tab.incognito) return;
   const [scope, groupId] = String(info.menuItemId).split(':');
   ordered(async () => {
+    if (!(await Vault.features()).tabs) return;
     const result = await Shelf.capture({
       scope: groupId ? 'one' : scope,
       groupId,
@@ -143,7 +160,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     await menus();
   }).catch(() => badge('!', true));
 });
-chrome.runtime.onInstalled.addListener(() => ordered(menus));
+chrome.runtime.onInstalled.addListener(() => {
+  ordered(menus);
+  refreshTitles();
+});
 chrome.runtime.onStartup.addListener(() => {
   chrome.action.setBadgeText({ text: '' });
   ordered(Vault.clearUndo);

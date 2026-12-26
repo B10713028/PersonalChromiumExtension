@@ -197,7 +197,7 @@
     );
   }
   function collection(g, items, selection) {
-    const { book, settings } = state;
+    const { book } = state;
     const card = el('article', 'paper collection');
     card.id = g.id;
     const handle = el('span', 'grip', icon('grip'));
@@ -223,39 +223,17 @@
       'bundle grow',
     );
     label.append(el('i', 'dot ' + g.color), name, dim(g.tabs.length + ' 頁 · ' + stamp(g.createdAt)));
-    const launch = btn('還原', () => restore(g, book), 'open', 'compact');
-    launch.disabled = !g.tabs.length;
-    launch.title =
-      '還原至' +
-      (settings.target === 'new' ? '新視窗' : '目前視窗') +
-      (g.locked ? '並保留收藏' : '，已開啟的分頁會移出收藏');
-    const alt = tool(
-      '其他還原方式',
-      () => {
-        const dialog = box(
-          '還原「' + g.name + '」',
-          stack(
-            dim(g.locked ? '已鎖定，還原後保留收藏。' : '還原成功的分頁會移出收藏。'),
-            ...['current', 'new'].map((key) =>
-              btn(
-                key === 'new' ? '還原至新視窗' : '還原至目前視窗',
-                () => {
-                  dialog.close();
-                  return restore(g, book, null, key);
-                },
-                'open',
-              ),
-            ),
-          ),
-        );
-      },
-      'down',
-    );
+    function launch(key, label, glyph) {
+      const button = btn(label, () => restore(g, book, null, key), glyph, 'compact');
+      button.disabled = !g.tabs.length;
+      button.title = '還原至' + label + (g.locked ? '並保留收藏' : '，已開啟的分頁會移出收藏');
+      return button;
+    }
     const bar = row(
       handle,
       check,
       label,
-      row(launch, alt),
+      row(launch('current', '目前視窗', 'tabs'), launch('new', '新視窗', 'open')),
       tool(
         g.locked ? '解除鎖定' : '鎖定，還原後保留收藏',
         () => change({ kind: 'lock', id: g.id }),
@@ -409,6 +387,7 @@
             call('write', { note: { ...n, text: '' }, expected: n.updatedAt }),
           );
         const text = btn('', edit, null, 'paper noteCard');
+        text.title = title;
         text.append(el('strong', '', title), el('span', 'excerpt', n.text));
         const actions = row(
           dim(stamp(n.updatedAt)),
@@ -436,6 +415,7 @@
     };
     main.replaceChildren(stack(row(el('h1', 'grow', '影片筆記'), count), holder, list));
     await refreshNotes();
+    if (notes.some((n) => !n.title) && section === 'notes') await call('titles');
   }
   function settings() {
     const prefs = state.settings;
@@ -451,37 +431,36 @@
       '筆記字級',
     );
     const save = async () => {
-      const config = {
-        close: close.firstChild.checked,
-        skipPinned: pinned.firstChild.checked,
-        target: target.value,
-        font: Number(size.value),
-        exclude: Kit.domains(exclude.value),
-      };
+      const config = {};
+      if (state.features.tabs)
+        Object.assign(config, {
+          close: close.firstChild.checked,
+          skipPinned: pinned.firstChild.checked,
+          target: target.value,
+          exclude: Kit.domains(exclude.value),
+        });
+      if (state.features.notes) config.font = Number(size.value);
       await call('settings', { settings: config });
       tell('設定已儲存');
     };
-    const settingsPanel = el(
-      'div',
-      'narrow stack',
-      el('h1', '', '設定'),
-      el(
+    const panels = {
+      tabs: el(
         'div',
         'paper pad stack',
         row(icon('tabs'), heading('分頁收藏')),
         close,
         pinned,
-        row(el('span', 'grow', '預設還原位置'), target),
+        row(el('span', 'grow', '工具列快速還原位置'), target),
         el('label', 'stack', '排除網站', exclude),
         dim('每行一個網域，同時排除其子網域。儲存視窗的最後一頁可能會關閉視窗。'),
       ),
-      el(
+      notes: el(
         'div',
         'paper pad stack',
         row(icon('note'), heading('影片筆記')),
         row(el('span', 'grow', '所有影片的文字大小'), size),
       ),
-      el(
+      subscriptions: el(
         'div',
         'paper pad stack',
         row(
@@ -490,7 +469,45 @@
           btn('側欄設定', () => call('subscriptions', { section: 'settings' }), 'open'),
         ),
       ),
-      el('footer', 'bar', btn('儲存設定', save, 'check', 'primary')),
+    };
+    const switches = el('section', 'paper pad stack', heading('功能管理'));
+    const footer = el('footer', 'bar', btn('儲存設定', save, 'check', 'primary'));
+    function update(features) {
+      for (const [key, panel] of Object.entries(panels)) {
+        panel.hidden = !features[key];
+        switches.querySelector('[data-key="' + key + '"]').checked = features[key];
+      }
+      footer.hidden = !features.tabs && !features.notes;
+    }
+    for (const key of ['tabs', 'subscriptions', 'notes']) {
+      const [label, glyph] = pages[key];
+      const name = key === 'tabs' ? label : 'YouTube ' + label;
+      const toggle = input(name, '', 'checkbox');
+      toggle.dataset.key = key;
+      toggle.setAttribute('role', 'switch');
+      toggle.onchange = async () => {
+        toggle.disabled = true;
+        try {
+          update(await call('feature', { key, enabled: toggle.checked }));
+        } catch (error) {
+          update(state.features);
+          tell(error.message);
+        } finally {
+          toggle.disabled = false;
+        }
+      };
+      switches.append(el('label', 'feature', icon(glyph), el('span', 'grow', name), toggle));
+    }
+    switches.append(dim('開關立即生效，關閉後仍會保留資料與設定。'));
+    update(state.features);
+    updateSwitches = update;
+    const settingsPanel = el(
+      'div',
+      'narrow stack',
+      el('h1', '', '設定'),
+      switches,
+      ...Object.values(panels),
+      footer,
     );
     main.replaceChildren(settingsPanel);
   }
@@ -606,13 +623,12 @@
       }
     };
   }
-  async function show() {
-    const seq = ++revision;
-    const [key, id] = location.hash.slice(1).split('/');
-    section = Object.hasOwn(pages, key) && key !== 'subscriptions' ? key : 'tabs';
+  let updateSwitches;
+  function navigation() {
     document.title = pages[section][0] + ' · 個人工具箱';
     nav.replaceChildren();
     for (const [k, [label, glyph]] of Object.entries(pages)) {
+      if (state.features[k] === false) continue;
       const button = btn(
         label,
         () => {
@@ -624,9 +640,18 @@
       );
       nav.append(button);
     }
+  }
+  async function show() {
+    const seq = ++revision;
+    const [key, id] = location.hash.slice(1).split('/');
     const result = await call('list');
     if (seq !== revision) return;
     state = result;
+    const fallback = state.features.tabs ? 'tabs' : state.features.notes ? 'notes' : 'settings';
+    section =
+      Object.hasOwn(pages, key) && key !== 'subscriptions' && state.features[key] !== false ? key : fallback;
+    if (key && key !== section) history.replaceState(null, '', '#' + section);
+    navigation();
     if (section === 'tabs') {
       if (id && state.book.groups.some((g) => g.id === id)) jump(id);
       else shelf();
@@ -636,6 +661,17 @@
     if (section === 'backup') backup();
   }
   window.addEventListener('hashchange', show);
+  chrome.storage.local.onChanged.addListener(({ features }) => {
+    if (!features || !state) return;
+    state.features = SubCore.features(features.newValue);
+    if (state.features[section] === false) {
+      for (const dialog of document.querySelectorAll('dialog')) dialog.close();
+      location.hash = 'settings';
+      return;
+    }
+    navigation();
+    if (section === 'settings') updateSwitches(state.features);
+  });
   chrome.runtime.onMessage.addListener(asyncMessage);
   function asyncMessage(m) {
     if (m.type !== 'kit.changed') return;
@@ -653,7 +689,7 @@
         }
       });
     }
-    if (section === 'notes' && ['notes', 'all'].includes(m.area)) {
+    if (section === 'notes' && ['notes', 'titles', 'all'].includes(m.area)) {
       clearTimeout(noteTimer);
       noteTimer = setTimeout(() => {
         if (section === 'notes') refreshNotes?.();

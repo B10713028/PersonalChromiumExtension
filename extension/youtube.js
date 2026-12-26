@@ -11,11 +11,11 @@ const SubYT = (() => {
     if (!obj.contents) throw Error('YouTube 沒有傳回訂閱內容，請確認登入狀態。');
     return obj.contents;
   }
-  async function page(path) {
+  async function page(path, signal) {
     const r = await fetch(path, {
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: AbortSignal.timeout(16000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(16000)]),
     });
     if (r.status === 429) {
       const hint = r.headers.get('Retry-After');

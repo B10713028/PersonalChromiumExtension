@@ -49,7 +49,7 @@ function mergeStreams(live, cards, { source, channel, now = Date.now(), subscrib
   live.items = [...items.values()];
 }
 
-function subscriptionLive(state, redraw, persist) {
+function subscriptionLive(state, redraw, persist, signal) {
   const minute = 60000,
     period = 30 * minute;
   const live = { items: [], status: {}, at: 0, problem: '' };
@@ -58,6 +58,7 @@ function subscriptionLive(state, redraw, persist) {
     timer,
     scanning = false;
   const priority = new Map();
+  signal.addEventListener('abort', () => clearTimeout(timer));
   const subscribed = () => new Set(state.channels.map((c) => c.id));
   function setLive(key, value) {
     if (key === 'live' && value) Object.assign(live, value);
@@ -66,10 +67,10 @@ function subscriptionLive(state, redraw, persist) {
   // Serialize short batches across tabs. Always merge into the latest stored list.
   function locked(job) {
     return navigator.locks.request('my-subs:live', async () => {
-      if (!chrome.runtime?.id) return;
+      if (signal.aborted || !chrome.runtime?.id) return;
       const latest = await chrome.storage.local.get(['live', 'streamScan']);
       for (const [key, value] of Object.entries(latest)) setLive(key, value);
-      return job();
+      if (!signal.aborted) return job();
     });
   }
   function prioritize(manual) {
@@ -80,7 +81,15 @@ function subscriptionLive(state, redraw, persist) {
     for (const id of candidates) priority.set(id, manual || priority.get(id) || false);
   }
   function scheduleScan(delay = 0) {
-    if (document.hidden || !chrome.runtime?.id || !state.channels.length || scanning || timer) return;
+    if (
+      signal.aborted ||
+      document.hidden ||
+      !chrome.runtime?.id ||
+      !state.channels.length ||
+      scanning ||
+      timer
+    )
+      return;
     timer = setTimeout(runBatch, delay);
   }
   function due(id, now) {
@@ -126,7 +135,7 @@ function subscriptionLive(state, redraw, persist) {
         const results = await Promise.all(
           batch.map(async (id) => {
             try {
-              const contents = await SubYT.page('/channel/' + id + '/streams');
+              const contents = await SubYT.page('/channel/' + id + '/streams', signal);
               return { id, cards: SubYT.channelStreams(contents, id) };
             } catch (error) {
               return { id, error };
@@ -172,7 +181,7 @@ function subscriptionLive(state, redraw, persist) {
       const ids = subscribed();
       for (const id of Object.keys(scan.checks)) if (!ids.has(id)) delete scan.checks[id];
       try {
-        const cards = SubYT.feedCards(await SubYT.page('/feed/subscriptions'));
+        const cards = SubYT.feedCards(await SubYT.page('/feed/subscriptions', signal));
         if (!cards.length) throw Error('沒有讀到影片');
         mergeStreams(live, cards, { source: 'feed', subscribed: ids });
       } catch (error) {
@@ -185,6 +194,7 @@ function subscriptionLive(state, redraw, persist) {
       await persist({ live, streamScan: scan });
     }).finally(() => {
       checking = null;
+      if (signal.aborted) return;
       prioritize(manual);
       scheduleScan();
       redraw();

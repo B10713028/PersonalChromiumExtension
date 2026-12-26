@@ -11,16 +11,16 @@
     ['subscriptions', '訂閱管理', 'channels'],
     ['notes', '影片筆記', 'note'],
   ]) {
-    nav.append(
-      btn(
-        label,
-        async () => {
-          await visit(key);
-          window.close();
-        },
-        glyph,
-      ),
+    const button = btn(
+      label,
+      async () => {
+        await visit(key);
+        window.close();
+      },
+      glyph,
     );
+    button.dataset.key = key;
+    nav.append(button);
   }
   const actions = el('div', 'pick');
   let state;
@@ -60,17 +60,15 @@
     tool('匯入與備份', () => visit('backup'), 'export'),
     tool('設定', () => visit('settings'), 'settings'),
   );
-  document.body.append(
-    title,
-    stack(row(el('strong', 'grow', '儲存分頁'), hint), name, actions),
-    el('hr'),
-    holder,
-    caption,
-    recent,
-    nav,
-  );
+  const savePanel = stack(row(el('strong', 'grow', '儲存分頁'), hint), name, actions);
+  const empty = el('p', 'placeholder', '所有功能已關閉，可在設定中重新開啟。');
   function show() {
-    const { book, settings } = state;
+    const { book, settings, features } = state;
+    for (const button of nav.children) button.hidden = !features[button.dataset.key];
+    nav.hidden = !Object.values(features).some(Boolean);
+    empty.hidden = !nav.hidden;
+    for (const panel of [savePanel, holder, caption, recent]) panel.hidden = !features.tabs;
+    if (!features.tabs) return;
     hint.textContent = settings.close ? '儲存後關閉分頁' : '儲存後保留分頁';
     caption.replaceChildren(el('strong', 'grow', field.value ? '搜尋結果' : '最近收藏'));
     if (state.undo) caption.append(undoControl(state));
@@ -104,7 +102,11 @@
     if (e.key === 'Enter' && !e.isComposing && !e.repeat) actions.firstChild.click();
   };
   chrome.runtime.onMessage.addListener((m) => {
-    if (m.type === 'kit.changed') reload();
+    if (m.type === 'kit.changed' && ['tabs', 'settings', 'all'].includes(m.area)) reload();
+  });
+  chrome.storage.local.onChanged.addListener(({ features }) => {
+    if (features) reload();
   });
   await reload();
+  document.body.append(title, savePanel, holder, caption, recent, empty, nav);
 })();

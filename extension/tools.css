@@ -291,7 +291,16 @@ button svg {
 .collection-head > .bar {
   background: var(--soft);
   border-radius: 10px;
+  flex-shrink: 0;
   gap: 0;
+}
+.collection-head .compact + .compact {
+  border-left: 1px solid var(--line);
+  border-radius: 0 10px 10px 0;
+}
+.collection-head .compact svg {
+  width: 16px;
+  height: 16px;
 }
 .collection-head > .bundle {
   font-size: 16px;
@@ -415,6 +424,38 @@ button svg {
 }
 .narrow select {
   max-width: 100%;
+}
+.feature {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+.feature svg {
+  color: var(--brand);
+}
+.feature input[role='switch'] {
+  appearance: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 14px;
+  background: var(--dim);
+  cursor: pointer;
+  padding: 3px;
+}
+.feature input:checked {
+  background: #cd263a;
+}
+.feature input::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+}
+.feature input:checked::before {
+  transform: translateX(18px);
 }
 .domains,
 .writing {
@@ -572,6 +613,10 @@ button svg {
   }
 }
 @media (max-width: 620px) {
+  .collection-head .compact {
+    gap: 5px;
+    padding: 8px;
+  }
   .collection-head {
     flex-wrap: wrap;
   }

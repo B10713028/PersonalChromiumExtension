@@ -1,6 +1,11 @@
 const SubCore = (() => {
   const channelId = /^UC[\w-]{22}$/;
   const videoId = /^[\w-]{11}$/;
+  const features = (raw) => ({
+    tabs: raw?.tabs !== false,
+    subscriptions: raw?.subscriptions !== false,
+    notes: raw?.notes !== false,
+  });
   const sections = ['history', 'playlists', 'live', 'groups', 'channels'];
   const kinds = { video: '影片', short: 'Shorts', live: '直播', replay: '直播回放' };
   const defaults = () => ({
@@ -96,6 +101,7 @@ const SubCore = (() => {
   return {
     channelId,
     videoId,
+    features,
     defaults,
     sections,
     kinds,

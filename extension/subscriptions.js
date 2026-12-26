@@ -1,6 +1,7 @@
 // Let YouTube load its own continuation rows within the same signed-in origin.
 // The separate viewport scrolls independently; it never navigates the user's tab.
-async function loadSubscriptionPages(channels, onProgress) {
+async function loadSubscriptionPages(channels, onProgress, signal) {
+  signal.throwIfAborted();
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
   frame.tabIndex = -1;
@@ -12,6 +13,8 @@ async function loadSubscriptionPages(channels, onProgress) {
   let lastCount = firstCount,
     lastProgress = Date.now(),
     finishedSince = 0;
+  const remove = () => frame.remove();
+  signal.addEventListener('abort', remove);
   document.body.append(frame);
   try {
     for (;;) {
@@ -64,6 +67,7 @@ async function loadSubscriptionPages(channels, onProgress) {
       doc.defaultView.scrollTo({ top: doc.scrollingElement.scrollHeight, behavior: 'instant' });
     }
   } finally {
+    signal.removeEventListener('abort', remove);
     frame.remove();
   }
 }

@@ -1,6 +1,6 @@
 // Use the space that YouTube actually covers, including the second sticky row
 // some Home layouts keep above the feed. Avoid double-counting native margins.
-function subscriptionLayout(host) {
+function subscriptionLayout(host, signal) {
   let frame = 0,
     bottom = 0;
   const selector =
@@ -42,7 +42,11 @@ function subscriptionLayout(host) {
   function schedule() {
     if (!frame && (host.isConnected || observed.size)) frame = requestAnimationFrame(measure);
   }
-  window.addEventListener('resize', schedule);
-  window.visualViewport?.addEventListener('resize', schedule);
+  window.addEventListener('resize', schedule, { signal });
+  window.visualViewport?.addEventListener('resize', schedule, { signal });
+  signal.addEventListener('abort', () => {
+    cancelAnimationFrame(frame);
+    resize.disconnect();
+  });
   return { schedule, bottom: () => bottom };
 }

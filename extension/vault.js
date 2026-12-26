@@ -28,12 +28,16 @@ const Vault = (() => {
   const read = (fn) => transaction('readonly', fn);
   const write = (fn) => transaction('readwrite', fn);
   const signal = (area, id) => chrome.runtime.sendMessage({ type: 'kit.changed', area, id }).catch(() => {});
+  async function features() {
+    return SubCore.features((await chrome.storage.local.get('features')).features);
+  }
   async function list() {
     const [book, settings, undo] = await read((d) => [d.get('book'), d.get('settings'), d.get('undoInfo')]);
     if (undo && undo.expires <= Date.now()) await clearUndo();
     return {
       book: book || Kit.empty(),
       settings: settings || Kit.defaultPrefs(),
+      features: await features(),
       undo: undo?.expires > Date.now() && undo?.rev === book?.rev ? undo : null,
     };
   }
@@ -101,6 +105,7 @@ const Vault = (() => {
   }
   async function saveNote(item) {
     const note = Kit.note(item);
+    if (!note.title && note.text) note.title = (await getNote(note.videoId))?.title || '';
     note.updatedAt = Date.now();
     await write((_, n) => {
       if (note.text) n.put(note);
@@ -109,14 +114,28 @@ const Vault = (() => {
     signal('notes', note.videoId);
     return note.updatedAt;
   }
+  async function fillTitle(videoId, title) {
+    // Read and patch in one transaction. An edit or deletion during the fetch wins.
+    let changed = false;
+    await write((_, n) => {
+      const request = n.get(videoId);
+      request.onsuccess = () => {
+        const current = request.result;
+        if (!current || current.title) return;
+        n.put({ ...current, title });
+        changed = true;
+      };
+    });
+    if (changed) signal('titles', videoId);
+  }
   const ytState = () => chrome.storage.local.get(SubCore.defaults());
   async function exportData(kind) {
-    const { book, settings } = await list();
+    const { book, settings, features } = await list();
     return Kit.pack(
       kind,
       book,
       kind === 'all' || kind === 'notes' ? await notes() : [],
-      settings,
+      { ...settings, features },
       await ytState(),
     );
   }
@@ -126,6 +145,10 @@ const Vault = (() => {
     const data = Kit.unpack(raw, yt.channels);
     const replace = mode === 'replace';
     const updates = {};
+    if (data.features && includePrefs) {
+      yt.features = await features();
+      updates.features = data.features;
+    }
     if (data.groups) {
       updates.groups = SubCore.mergeGroups(replace ? [] : yt.groups, data.groups);
       if (data.sidebar && includePrefs) {
@@ -172,6 +195,8 @@ const Vault = (() => {
   }
   return {
     list,
+    features,
+    fillTitle,
     commit,
     clearUndo,
     change,

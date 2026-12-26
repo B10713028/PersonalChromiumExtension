@@ -1,4 +1,4 @@
-async function subscriptionData(redraw, notify) {
+async function subscriptionData(redraw, notify, signal) {
   const local = chrome.storage.local;
   const { unique, defaults, channelId } = SubCore;
   let progress = '';
@@ -14,7 +14,7 @@ async function subscriptionData(redraw, notify) {
     syncing,
     running = false,
     refreshTimer;
-  const streams = subscriptionLive(state, redraw, persist);
+  const streams = subscriptionLive(state, redraw, persist, signal);
   function set(key, value) {
     if (params.includes(key)) state[key] = value ?? defaults()[key];
     if (key.startsWith('feed:')) cache[key.slice(5)] = value;
@@ -22,9 +22,10 @@ async function subscriptionData(redraw, notify) {
     if (key === 'syncInfo') subs = value || {};
   }
   const stored = await local.get(null);
+  if (signal.aborted) return;
   for (const [key, val] of Object.entries(stored)) set(key, val);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local') return;
+  function onStorage(changes, area) {
+    if (signal.aborted || area !== 'local') return;
     for (const [key, change] of Object.entries(changes)) set(key, change.newValue);
     if (changes.groups || changes.channels) {
       clearTimeout(refreshTimer);
@@ -32,8 +33,15 @@ async function subscriptionData(redraw, notify) {
     }
     if (changes.streamScan && Object.keys(changes).length === 1 && location.hash !== '#my-subs/live') return;
     redraw(Object.keys(changes).every((key) => key.startsWith('feed:')));
+  }
+  chrome.storage.onChanged.addListener(onStorage);
+  signal.addEventListener('abort', () => {
+    chrome.storage.onChanged.removeListener(onStorage);
+    clearTimeout(refreshTimer);
+    queue.clear();
   });
   function persist(data) {
+    if (signal.aborted) return;
     return local.set(data).catch(() => notify('無法儲存設定，請檢查擴充功能的可用空間'));
   }
   function save(...keys) {
@@ -54,11 +62,11 @@ async function subscriptionData(redraw, notify) {
     };
     report(0);
     try {
-      const { channels, more } = SubYT.channelList(await SubYT.page('/feed/channels'));
+      const { channels, more } = SubYT.channelList(await SubYT.page('/feed/channels', signal));
       if (!channels.length) throw Error('尚未讀到頻道，請確認 YouTube 登入狀態。');
       channels.forEach((c) => map.set(c.id, c));
       report(map.size);
-      if (more) await loadSubscriptionPages(map, report);
+      if (more) await loadSubscriptionPages(map, report, signal);
       const previous = new Map(state.channels.map((c) => [c.id, c]));
       for (const channel of map.values()) {
         const before = previous.get(channel.id);
@@ -97,7 +105,7 @@ async function subscriptionData(redraw, notify) {
     // Multiple visible windows can share a single full subscription refresh.
     if (!navigator.locks) return (syncing = readChannels(manual));
     syncing = navigator.locks.request('my-subs:refresh-channels', { ifAvailable: true }, async (lock) => {
-      if (lock) return readChannels(manual);
+      if (lock && !signal.aborted) return readChannels(manual);
       if (manual) notify('另一個 YouTube 分頁正在同步訂閱');
       syncing = null;
     });
@@ -134,7 +142,7 @@ async function subscriptionData(redraw, notify) {
     if (running) return;
     if (!queue.size) return;
     running = true;
-    while (queue.size && chrome.runtime?.id && !document.hidden) {
+    while (!signal.aborted && queue.size && chrome.runtime?.id && !document.hidden) {
       const batch = [...queue].slice(0, 3);
       batch.forEach((id) => queue.delete(id));
       await Promise.all(batch.filter((id) => state.groups.some((g) => g.ids.includes(id))).map(readFeed));
@@ -159,7 +167,7 @@ async function subscriptionData(redraw, notify) {
     pump();
   }
   function tick() {
-    if (document.hidden || !chrome.runtime?.id) return;
+    if (signal.aborted || document.hidden || !chrome.runtime?.id) return;
     const now = Date.now();
     if (
       (subs.version !== syncVersion || subs.more || now - state.synced > ttl) &&

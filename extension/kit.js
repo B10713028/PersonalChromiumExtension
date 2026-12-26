@@ -312,6 +312,7 @@ const Kit = (() => {
           filters.every((k) => Object.hasOwn(kinds, k)),
       );
       out.settings = prefs(raw.settings);
+      if (raw.settings.features) out.features = SubCore.features(raw.settings.features);
       const expandedGroups = new Set(
         raw.subscriptions.groups.filter((g) => expanded.includes(g.id)).map((g) => g.name),
       );

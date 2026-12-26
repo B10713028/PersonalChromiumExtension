@@ -75,7 +75,7 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     assert.equal((await send('list')).settings.close, true);
     await menu('設定');
     await desk.locator('.domains').fill('keep.example');
-    await desk.locator('input[type=checkbox]').nth(1).check();
+    await desk.getByLabel('儲存全部分頁時略過釘選分頁').check();
     await menu('儲存設定');
     await wait(async () => (await send('list')).settings.skipPinned);
     const mainId = await desk.evaluate(async () => (await chrome.windows.getCurrent()).id);
@@ -122,15 +122,24 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     await desk.locator('button[title^="鎖定"]').click();
     await wait(async () => (await get()).groups[0].locked);
     const before = await get();
-    const result = await send('restore', { id: g.id, rev: before.rev, windowId: mainId, target: 'new' });
-    assert.deepEqual(result, { opened: 2, failed: 0, warnings: 0 });
+    const oldWindows = await desk.evaluate(async () => (await chrome.windows.getAll()).map((w) => w.id));
+    await menu('新視窗');
+    await wait(() =>
+      desk.evaluate(
+        async (ids) =>
+          (await chrome.windows.getAll({ populate: true })).some(
+            (w) => !ids.includes(w.id) && w.tabs.length === 2 && w.tabs.some((t) => t.groupId !== -1),
+          ),
+        oldWindows,
+      ),
+    );
     assert.equal((await get()).groups.length, 1);
     const nativeGroups = await desk.evaluate(() => chrome.tabGroups.query({ title: 'Project' }));
     assert.ok(nativeGroups.some((n) => n.color === 'blue'));
     await desk.bringToFront();
     await desk.locator('button[title="解除鎖定"]').click();
     await wait(async () => !(await get()).groups[0].locked);
-    await menu('還原');
+    await menu('目前視窗');
     await wait(async () => !(await get()).groups.length);
     await menu('復原');
     await wait(async () => (await get()).groups.length === 1);
@@ -333,10 +342,81 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
       }),
     );
     assert.equal((await send('notes')).length, 3);
+    await worker.evaluate(() => {
+      const original = self.fetch;
+      self.lookups = [];
+      self.fetch = async (url, init) => {
+        const target = new URL(url);
+        if (target.pathname !== '/oembed') return original(url, init);
+        self.lookups.push([target.searchParams.get('url'), init.credentials]);
+        return Response.json({ title: '補回的影片標題' });
+      };
+    });
     await menu('影片筆記');
+    await desk.getByText('補回的影片標題', { exact: true }).waitFor();
+    const found = (await send('notes')).find((n) => n.videoId === '00000000003');
+    assert.equal(found.title, '補回的影片標題');
+    assert.equal(found.updatedAt, 34567);
+    assert.equal(found.text, '匯入的內容');
+    await menu('分頁管理');
+    await menu('影片筆記');
+    await desk.getByText('補回的影片標題', { exact: true }).waitFor();
+    assert.deepEqual(await worker.evaluate(() => self.lookups), [[yt + '/watch?v=00000000003', 'omit']]);
     await desk.getByRole('button', { name: '刪除筆記' }).last().click();
     await menu('確認刪除');
     await wait(async () => (await send('notes')).length === 2);
+    // Delay two title responses while a user edits one note and removes the other.
+    await worker.evaluate(() => {
+      self.fetch = async (url) => {
+        const request = new URL(url);
+        if (request.pathname === '/watch') {
+          const videoId = request.searchParams.get('v');
+          return new Response(
+            JSON.stringify({
+              videoDetails: {
+                videoId: videoId === '00000000006' ? 'wrong' : videoId,
+                title: '標題 "測試"',
+              },
+            }),
+          );
+        }
+        await new Promise((resolve) => {
+          self.finishLookup = resolve;
+        });
+        return new Response(null, { status: 404 });
+      };
+    });
+    const samples = ['00000000004', '00000000005', '00000000006'].map((videoId, i) => ({
+      videoId,
+      text: '暫存',
+      updatedAt: 300 - i,
+    }));
+    await send('import', { raw: { ...noteFile, notes: samples }, mode: 'merge' });
+    await send('titles');
+    async function releaseLookup() {
+      await wait(() => worker.evaluate(() => !!self.finishLookup));
+      await worker.evaluate(() => {
+        const run = self.finishLookup;
+        self.finishLookup = null;
+        run();
+      });
+    }
+    await wait(() => worker.evaluate(() => !!self.finishLookup));
+    await send('write', { note: { ...samples[0], text: '新內容' }, expected: 300 });
+    await send('write', { note: { ...samples[1], text: '' }, expected: 299 });
+    for (const sample of samples) await releaseLookup();
+    await wait(() => worker.evaluate(() => !titleJob));
+    const checked = await send('notes');
+    const edited = checked.find((n) => n.videoId === samples[0].videoId);
+    assert.equal(edited.title, '標題 "測試"');
+    assert.equal(edited.text, '新內容');
+    assert.ok(!checked.some((n) => n.videoId === samples[1].videoId));
+    const unavailable = checked.find((n) => n.videoId === samples[2].videoId);
+    assert.equal(unavailable.title, '');
+    assert.equal(unavailable.text, '暫存');
+    for (const note of [edited, unavailable])
+      await send('write', { note: { ...note, text: '' }, expected: note.updatedAt });
+    console.log('PASS video ID validation, title lookup during edits and deletion, unavailable videos');
     for (const page of ['設定', '匯入與備份', '影片筆記', '分頁管理']) {
       await desk.setViewportSize({ width: 360, height: 660 });
       await menu(page);
@@ -348,6 +428,58 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
       'PASS video changes, persisted edits, isolation, live/replay, font size, library search/edit/delete, previews, toolbox imports, full backup download and restore, responsive layout',
     );
 
+    await desk.setViewportSize({ width: 1180, height: 960 });
+    await menu('設定');
+    const toggle = async (name, value) => {
+      const control = desk.getByRole('switch', { name, exact: true });
+      await control.setChecked(value);
+      await wait(async () => (await control.isEnabled()) && (await control.isChecked()) === value);
+    };
+    const side = player.locator('my-subs-side');
+    await side.waitFor();
+    await shot(desk, 'features');
+    const beforeOff = await send('export', { kind: 'all' });
+    await toggle('YouTube 訂閱管理', false);
+    await side.waitFor({ state: 'detached' });
+    assert.equal(await player.locator('my-subs-panel').count(), 0);
+    assert.ok(await host.isVisible());
+    await assert.rejects(send('subscriptions'));
+    await toggle('YouTube 影片筆記', false);
+    await host.waitFor({ state: 'detached' });
+    await toggle('分頁管理', false);
+    await assert.rejects(send('capture', { scope: 'all' }));
+    assert.deepEqual(await desk.locator('nav button').allTextContents(), ['匯入與備份', '設定']);
+    const disabled = await send('export', { kind: 'all' });
+    assert.deepEqual(disabled.settings.features, { tabs: false, subscriptions: false, notes: false });
+    for (const part of ['notes', 'tabs', 'subscriptions']) assert.deepEqual(disabled[part], beforeOff[part]);
+    const offPopup = await ctx.newPage();
+    await offPopup.goto(ext + '/popup.html');
+    await offPopup.getByText(/所有功能已關閉/).waitFor();
+    assert.equal(await offPopup.locator('.pick:visible,nav button:visible').count(), 0);
+    await offPopup.close();
+    await player.reload();
+    await player.waitForTimeout(300);
+    assert.equal(await player.locator('my-subs-side,#toolbox-video-notes').count(), 0);
+    await desk.reload();
+    await toggle('YouTube 訂閱管理', true);
+    await side.waitFor();
+    assert.equal(await host.count(), 0);
+    await toggle('YouTube 影片筆記', true);
+    await host.waitFor();
+    await toggle('分頁管理', true);
+    await wait(async () => player.frames().some((f) => f.url() === ext + '/note.html'));
+    const restored = player.frames().find((f) => f.url() === ext + '/note.html');
+    await restored.locator('textarea').waitFor();
+    assert.equal(await restored.locator('textarea').inputValue(), '由管理頁更新');
+    await toggle('YouTube 訂閱管理', false);
+    await toggle('YouTube 訂閱管理', true);
+    await side.waitFor();
+    assert.equal(await side.count(), 1);
+    assert.equal(await player.locator('my-subs-panel').count(), 1);
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS title backfill, cached titles, live switches, native sidebar, disabled popup, reactivation and persistence',
+    );
     await send('settings', { settings: { close: true } });
     const popupTarget = await ctx.newPage();
     await popupTarget.goto('https://docs.example/toolbar');

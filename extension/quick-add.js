@@ -1,6 +1,6 @@
 // Bind to the native subscribe control for the current channel/video only.
 // Native navigation may replace this control without reloading the document.
-function subscriptionShortcut(api, manager) {
+function subscriptionShortcut(api, manager, signal) {
   const { host, box } = SubUI.surface('shortcut');
   const add = SubUI.tool(
     '加入群組',
@@ -112,13 +112,22 @@ function subscriptionShortcut(api, manager) {
     attributes: true,
     attributeFilter: ['subscribed', 'aria-label', 'hidden', 'video-id'],
   });
-  window.addEventListener('yt-navigate-start', () => {
+  window.addEventListener(
+    'yt-navigate-start',
+    () => {
+      host.remove();
+      current = '';
+      manager.dismissShortcut();
+    },
+    { signal },
+  );
+  window.addEventListener('yt-navigate-finish', schedule, { signal });
+  window.addEventListener('resize', schedule, { signal });
+  signal.addEventListener('abort', () => {
+    clearTimeout(scheduled);
+    observer.disconnect();
     host.remove();
-    current = '';
-    manager.dismissShortcut();
   });
-  window.addEventListener('yt-navigate-finish', schedule);
-  window.addEventListener('resize', schedule);
   schedule();
   return schedule;
 }

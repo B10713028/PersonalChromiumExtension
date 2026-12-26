@@ -1,4 +1,4 @@
-function subscriptionManager(api) {
+function subscriptionManager(api, signal) {
   const { el, btn, tool, input, checkbox, select, draggable, surface } = SubUI;
   const { makeGroup, assign, move, parseBackup, mergeGroups } = SubCore;
   const { state, save, notify, names, sections, channelLabel, allChannels } = api;
@@ -51,8 +51,14 @@ function subscriptionManager(api) {
     )
       modal.close();
   });
-  window.addEventListener('resize', place);
-  new ResizeObserver(place).observe(modal);
+  window.addEventListener('resize', place, { signal });
+  const resize = new ResizeObserver(place);
+  resize.observe(modal);
+  signal.addEventListener('abort', () => {
+    resize.disconnect();
+    modal.close();
+    host.remove();
+  });
   let current = '',
     query = '',
     selected = new Set(),

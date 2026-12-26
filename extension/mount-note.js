@@ -1,5 +1,5 @@
 // Only layout signals cross the page boundary. The editor and its data live on the extension origin.
-(() => {
+function mountNote(signal) {
   const panel = document.createElement('div');
   panel.id = 'toolbox-video-notes';
   panel.style.cssText = 'width:100%;min-width:0;margin-bottom:16px;display:none';
@@ -109,14 +109,15 @@
   function schedule() {
     if (!scheduled) scheduled = setTimeout(layout, 100);
   }
-  chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  function onLayout(m, sender, reply) {
     if (m?.type !== 'kit.layout' || sender.url !== chrome.runtime.getURL('note.html')) return;
     if (current === m.id) {
       opened = m.open === true;
       height();
     }
     reply({ dark: dark() });
-  });
+  }
+  chrome.runtime.onMessage.addListener(onLayout);
   const observer = new MutationObserver(schedule);
   observer.observe(document.documentElement, {
     childList: true,
@@ -125,6 +126,14 @@
     attributeFilter: ['dark', 'video-id', 'is-live', 'src', 'hidden'],
   });
   for (const event of ['resize', 'yt-navigate-finish', 'popstate', 'fullscreenchange'])
-    window.addEventListener(event, schedule);
+    window.addEventListener(event, schedule, { signal });
+  signal.addEventListener('abort', () => {
+    clearTimeout(scheduled);
+    observer.disconnect();
+    resize.disconnect();
+    classes.disconnect();
+    chrome.runtime.onMessage.removeListener(onLayout);
+    panel.remove();
+  });
   layout();
-})();
+}
