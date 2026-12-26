@@ -99,6 +99,106 @@ for (const [i, id] of ids.slice(0, 15).entries())
   };
 const image =
   '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><circle cx="24" cy="24" r="24" fill="blue"/></svg>';
+
+async function checkProgressiveUpdates(main, worker) {
+  // Send separate feed results through the same storage events as background refreshes.
+  const extra = ids.slice(15, 21);
+  await worker.evaluate(async (extra) => {
+    const { groups } = await chrome.storage.local.get('groups');
+    groups[0].ids.push(...extra);
+    const updates = { groups };
+    for (const id of extra) updates['feed:' + id] = { at: Date.now(), items: [] };
+    await chrome.storage.local.set(updates);
+  }, extra);
+  await main.getByText('7 個頻道', { exact: true }).waitFor();
+  const send = (start, size) =>
+    worker.evaluate(
+      async ({ batch, start, size }) => {
+        for (const [i, channel] of batch.entries()) {
+          const items = Array.from({ length: size }, (_, j) => {
+            const n = (start + i) * 100 + j;
+            return {
+              channel,
+              id: String(5000 + n).padStart(11, '0'),
+              title: '新片 ' + n,
+              time: Date.now() + n * 1000,
+              kind: 'video',
+            };
+          });
+          await chrome.storage.local.set({ ['feed:' + channel]: { at: Date.now() + 1, items } });
+        }
+      },
+      { batch: extra.slice(start, start + 3), start, size },
+    );
+  const grid = main.locator('.grid');
+  await grid.evaluate((grid) => {
+    const cards = [...grid.children];
+    window.probe = { grid, cards, images: cards.map((c) => c.querySelector('img')), batches: 0, removed: 0 };
+    new MutationObserver((records) => {
+      window.probe.batches++;
+      for (const record of records) window.probe.removed += record.removedNodes.length;
+    }).observe(grid, { childList: true });
+  });
+  await send(0, 2);
+  await main.getByText('30 部 · 最新優先').waitFor();
+  assert.ok(
+    await grid.evaluate((grid) => {
+      const { cards, images, batches, removed } = window.probe;
+      return (
+        window.probe.grid === grid &&
+        batches === 1 &&
+        !removed &&
+        scrollY === 0 &&
+        cards.every((c, i) => c === grid.children[i + 6] && c.querySelector('img') === images[i])
+      );
+    }),
+  );
+  await grid.evaluate((grid) => {
+    const node = grid.children[8];
+    window.scrollBy(0, node.getBoundingClientRect().top - 120);
+    window.probe.anchor = node;
+    window.probe.y = node.getBoundingClientRect().top;
+  });
+  await send(3, 15);
+  await main.getByText('75 部 · 最新優先').waitFor();
+  const result = await grid.evaluate((grid) => {
+    const { anchor, y } = window.probe;
+    return {
+      delta: anchor.getBoundingClientRect().top - y,
+      index: [...grid.children].indexOf(anchor),
+      latest: grid.firstElementChild.title,
+      size: grid.childElementCount,
+    };
+  });
+  assert.ok(Math.abs(result.delta) <= 1, JSON.stringify(result));
+  assert.equal(result.index, 53);
+  assert.equal(result.size, 72);
+  assert.equal(result.latest, '新片 514');
+  await main.getByRole('button', { name: '顯示更多' }).click();
+  assert.equal(await grid.locator('.card').count(), 75);
+  await worker.evaluate(async (key) => {
+    const feed = (await chrome.storage.local.get(key))[key];
+    Object.assign(feed.items[1], { title: '修正標題', kind: 'short' });
+    await chrome.storage.local.set({ [key]: { ...feed, at: Date.now() } });
+  }, 'feed:' + ids[0]);
+  await main.getByText('修正標題').waitFor();
+  assert.ok(
+    await grid.evaluate(() => {
+      const { cards, images } = window.probe;
+      return (
+        cards[1].isConnected &&
+        cards[1].querySelector('img') === images[1] &&
+        cards[1].pathname === '/shorts/00000000001' &&
+        cards[1].querySelector('.type').textContent === 'Shorts'
+      );
+    }),
+  );
+  console.log(
+    'PASS incremental refresh, batched inserts, thumbnail reuse, scroll position, pagination and metadata',
+    result,
+  );
+}
+
 (async () => {
   const ctx = await chromium.launchPersistentContext('', {
     executablePath,
@@ -264,6 +364,7 @@ const image =
       assert.ok(Math.abs(dims[2] - factor) < 0.02, JSON.stringify(dims));
     }
     console.log('PASS 360–3840px, 80–175% zoom, two fixed header rows, responsive grid and narrow manager');
+    await checkProgressiveUpdates(main, worker);
     await p.goto('https://www.youtube.com/@test1');
     const plus = p.locator('my-subs-shortcut button');
     await p.evaluate(() => {

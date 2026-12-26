@@ -32,7 +32,7 @@ async function subscriptionData(redraw, notify) {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => tick(false), 350);
     }
-    redraw();
+    redraw(Object.keys(changes).every((key) => key.startsWith('feed:')));
   });
   function persist(data) {
     return local.set(data).catch(() => notify('無法儲存設定，請檢查擴充功能的可用空間'));
@@ -192,7 +192,7 @@ async function subscriptionData(redraw, notify) {
       retry.set(id, Date.now());
     } finally {
       active.delete(id);
-      redraw();
+      redraw(true);
     }
   }
   async function pump() {
@@ -206,7 +206,7 @@ async function subscriptionData(redraw, notify) {
       if (queue.size) await new Promise((r) => setTimeout(r, 500));
     }
     running = false;
-    redraw();
+    redraw(true);
   }
   function refresh(ids, force = false, first = true) {
     const next = ids.filter(

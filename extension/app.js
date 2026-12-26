@@ -14,24 +14,27 @@
     channels: '訂閱頻道',
   };
   const home = '/#my-subs/';
+  const pageSize = 36;
   const layout = subscriptionLayout(page.host);
   const path = { history: '/feed/history', playlists: '/feed/playlists', live: home + 'live' };
   let timer,
     renderTimer,
     previous = '',
     term = '',
-    count = 36,
+    count = pageSize,
     channelPageTimer,
     dragging = false;
   let lastSide = '',
-    lastContent = '';
+    view;
   const activeView = () =>
     location.pathname === '/' && location.hash.startsWith('#my-subs/') ? location.hash.slice(9) : '';
-  const askRender = () => {
+  const askRender = (feedUpdate = false) => {
+    // Batch nearby channel responses without delaying the first results.
+    const delay = feedUpdate && view?.grid.childElementCount ? 350 : 150;
     renderTimer ||= setTimeout(() => {
       renderTimer = 0;
       render();
-    }, 150);
+    }, delay);
   };
   function notify(message) {
     toast.box.textContent = message;
@@ -286,29 +289,122 @@
     if (scroll && side.host.parentElement) side.host.parentElement.scrollTop = scroll;
   }
 
-  function card(v) {
-    const url = v.kind === 'short' ? '/shorts/' + v.id : '/watch?v=' + v.id;
-    const image = el('img');
-    image.loading = 'lazy';
-    image.alt = '';
-    image.src = 'https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg';
-    const thumb = el(
-      'div',
-      'thumb',
-      image,
-      v.kind === 'video' ? null : el('b', 'type ' + v.kind, kinds[v.kind]),
-    );
+  // Keep the original image connected even when metadata or a live badge changes.
+  function card(v, node) {
+    if (!node) {
+      const image = el('img');
+      image.loading = 'lazy';
+      image.alt = '';
+      image.src = 'https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg';
+      node = link('', 'card', el('div', 'thumb', image), el('strong'), el('div', 'meta'));
+      node.dataset.id = v.id;
+    }
+    if (node.dataset.kind !== v.kind) {
+      node.dataset.kind = v.kind;
+      node.href = v.kind === 'short' ? '/shorts/' + v.id : '/watch?v=' + v.id;
+      const thumb = node.firstElementChild;
+      thumb.querySelector('.type')?.remove();
+      if (v.kind !== 'video') thumb.append(el('b', 'type ' + v.kind, kinds[v.kind]));
+    }
+    if (node.title !== v.title) {
+      node.title = v.title;
+      node.querySelector('strong').textContent = v.title;
+    }
     const name = v.name || (v.channel && channelLabel(v.channel)) || 'YouTube';
-    const meta = el('div', 'meta', name);
-    if (v.time) meta.append(' · ' + new Date(v.time).toLocaleDateString('zh-TW'));
-    const a = link(url, 'card', thumb, el('strong', '', v.title), meta);
-    a.title = v.title;
-    return a;
+    const meta = name + (v.time ? ' · ' + new Date(v.time).toLocaleDateString('zh-TW') : '');
+    if (node.lastElementChild.textContent !== meta) node.lastElementChild.textContent = meta;
+    return node;
   }
+
+  function updateGrid(grid, videos) {
+    const existing = new Map([...grid.children].map((node) => [node.dataset.id, node]));
+    const visible = videos.slice(0, count);
+    const wanted = new Set(visible.map((v) => v.id));
+    for (const [id, node] of existing) if (!wanted.has(id)) node.remove();
+    let next = grid.firstElementChild;
+    for (const video of visible) {
+      const node = card(video, existing.get(video.id));
+      if (node !== next) grid.insertBefore(node, next);
+      next = node.nextElementSibling;
+    }
+  }
+
+  // Keep the first visible row at the same height, including the final update.
+  // If new videos push the reader past the page limit, reveal the next page.
+  function readingPosition(grid, videos) {
+    const edge = layout.bottom();
+    if (!window.scrollY || grid.hidden || grid.getBoundingClientRect().top >= edge) return;
+    const indices = new Map(videos.map((v, index) => [v.id, index]));
+    let anchor;
+    for (const node of grid.children) {
+      const rect = node.getBoundingClientRect();
+      if (rect.top >= innerHeight) break;
+      const index = indices.get(node.dataset.id);
+      if (rect.bottom <= edge || index === undefined) continue;
+      anchor ||= { node, top: rect.top };
+      if (index >= count) count = Math.ceil((index + 1) / pageSize) * pageSize;
+    }
+    return anchor;
+  }
+
+  function createView(key) {
+    const isLive = key === 'live';
+    const title = el('h1');
+    const subtitle = el('small');
+    const refresh = btn('重新整理', null, 'refresh');
+    const header = el(
+      'header',
+      'bar',
+      el('div', 'headIcon ' + (isLive ? 'live' : ''), icon(isLive ? 'live' : 'groups')),
+      el('div', 'grow', title, subtitle),
+      refresh,
+    );
+    const wrap = el('div', 'body', header);
+    const filters = new Map();
+    const summary = el('small', 'spacer');
+    if (!isLive) {
+      header.append(tool('管理群組', () => manager.open(), 'settings'));
+      const toolbar = el('div', 'bar filters');
+      for (const [kind, label] of Object.entries({ all: '全部', ...kinds })) {
+        const b = btn(label, () => {
+          if (kind === 'all') state.filters = Object.keys(kinds);
+          else if (state.filters.length === 4) state.filters = [kind];
+          else if (state.filters.includes(kind)) {
+            state.filters = state.filters.filter((k) => k !== kind);
+            if (!state.filters.length) state.filters = Object.keys(kinds);
+          } else state.filters.push(kind);
+          count = pageSize;
+          save('filters');
+          content(key);
+        });
+        filters.set(kind, b);
+        toolbar.append(b);
+      }
+      toolbar.append(summary);
+      wrap.append(toolbar);
+    }
+    const notices = el('div');
+    const grid = el('div', 'grid');
+    const empty = el('div', 'empty');
+    const more = btn(
+      '顯示更多',
+      () => {
+        count += pageSize;
+        content(key);
+      },
+      'down',
+      'more',
+    );
+    wrap.append(notices, grid, empty, more);
+    page.box.replaceChildren(wrap);
+    return { key, title, subtitle, refresh, filters, summary, notices, grid, empty, more };
+  }
+
   function content(key) {
     const isLive = key === 'live',
       group = state.groups.find((g) => g.id === key);
     if (!isLive && !group) {
+      view = null;
       page.box.replaceChildren(el('h2', '', '找不到這個群組'), link('/', 'start', '回到首頁'));
       return;
     }
@@ -318,77 +414,55 @@
     const signature = JSON.stringify([
       key,
       group?.name,
-      ids.length,
       state.filters,
       count,
       loading,
       failed,
       live.at,
       live.problem,
-      ids.map((id) => cache[id]?.at),
-      state.channels.length,
-      isLive
-        ? live.items.map((v) => v.id)
-        : ids.map((id) => cache[id]?.items.map((v) => live.status[v.id]?.kind)),
+      ids.map((id) => [id, cache[id]?.at, channelLabel(id)]),
+      isLive ? live.items : ids.map((id) => cache[id]?.items.map((v) => live.status[v.id]?.kind)),
     ]);
-    if (signature === lastContent && page.box.querySelector('.body')) return;
-    lastContent = signature;
-    const retry = () => {
+    if (view?.key !== key) view = createView(key);
+    if (view.signature === signature) return;
+    view.signature = signature;
+    const { title, subtitle, refresh, filters, summary, notices, grid, empty, more } = view;
+    let videos = isLive ? live.items : timeline(ids, cache, live.status);
+    if (group) videos = videos.filter((v) => state.filters.includes(v.kind));
+    const filterKey = state.filters.join(',');
+    const anchor = view.filterKey === filterKey && readingPosition(grid, videos);
+    view.filterKey = filterKey;
+
+    const heading = group?.name || '正在直播';
+    const description = isLive ? '所有訂閱頻道' : ids.length + ' 個頻道';
+    if (title.textContent !== heading) title.textContent = heading;
+    if (subtitle.textContent !== description) subtitle.textContent = description;
+    if (refresh.disabled !== loading) {
+      refresh.disabled = loading;
+      refresh.lastChild.textContent = loading ? '更新中…' : '重新整理';
+    }
+    refresh.onclick = () => {
       data.refreshLive();
       if (group) data.refresh(failed.length ? failed : ids, true);
-      askRender();
+      content(key);
     };
-    const refresh = btn(loading ? '更新中…' : '重新整理', retry, 'refresh');
-    refresh.disabled = loading;
-    const header = el(
-      'header',
-      'bar',
-      el('div', 'headIcon ' + (isLive ? 'live' : ''), icon(isLive ? 'live' : 'groups')),
-      el(
-        'div',
-        'grow',
-        el('h1', '', group?.name || '正在直播'),
-        el('small', '', isLive ? '所有訂閱頻道' : ids.length + ' 個頻道'),
-      ),
-      refresh,
-    );
-    if (group) header.append(tool('管理群組', () => manager.open(), 'settings'));
-    const wrap = el('div', 'body', header);
-    let videos = isLive ? live.items : timeline(ids, cache, live.status);
     if (group) {
-      const toolbar = el('div', 'bar filters');
-      for (const [kind, label] of Object.entries({ all: '全部', ...kinds })) {
-        const all = state.filters.length === 4;
+      const all = state.filters.length === 4;
+      for (const [kind, b] of filters) {
         const selected = kind === 'all' ? all : !all && state.filters.includes(kind);
-        const b = btn(
-          label,
-          () => {
-            if (kind === 'all') state.filters = Object.keys(kinds);
-            else if (all) state.filters = [kind];
-            else if (selected) {
-              state.filters = state.filters.filter((k) => k !== kind);
-              if (!state.filters.length) state.filters = Object.keys(kinds);
-            } else state.filters.push(kind);
-            count = 36;
-            save('filters');
-          },
-          null,
-          selected ? 'on' : '',
-        );
+        b.classList.toggle('on', selected);
         b.setAttribute('aria-pressed', String(selected));
-        toolbar.append(b);
       }
-      videos = videos.filter((v) => state.filters.includes(v.kind));
-      toolbar.append(el('small', 'spacer', videos.length + ' 部 · 最新優先'));
-      wrap.append(toolbar);
+      summary.textContent = videos.length + ' 部 · 最新優先';
     }
-    if (failed.length) wrap.append(el('p', 'warn', failed.length + ' 個頻道未更新，已保留可用的內容。'));
+    notices.replaceChildren();
+    if (failed.length) notices.append(el('p', 'warn', failed.length + ' 個頻道未更新，已保留可用的內容。'));
     if (live.problem)
-      wrap.append(
+      notices.append(
         el('p', 'warn', isLive ? live.problem : '直播狀態未更新，部分直播或回放可能顯示為一般影片。'),
       );
     if (isLive)
-      wrap.append(
+      notices.append(
         el(
           'p',
           'subtle',
@@ -397,22 +471,12 @@
           link('/feed/subscriptions', '', '查看原始訂閱頁'),
         ),
       );
-    if (videos.length) {
-      wrap.append(el('div', 'grid', ...videos.slice(0, count).map(card)));
-      if (videos.length > count)
-        wrap.append(
-          btn(
-            '顯示更多',
-            () => {
-              count += 36;
-              content(key);
-            },
-            'down',
-            'more',
-          ),
-        );
-    } else {
-      const empty = loading
+    grid.hidden = !videos.length;
+    more.hidden = videos.length <= count;
+    empty.hidden = !!videos.length;
+    updateGrid(grid, videos);
+    if (!videos.length) {
+      const message = loading
         ? '正在取得影片…'
         : isLive
           ? live.problem
@@ -423,24 +487,15 @@
             : failed.length
               ? '部分頻道無法載入'
               : '目前沒有符合條件的影片';
-      wrap.append(
-        el(
-          'div',
-          'empty',
-          icon(isLive ? 'live' : 'groups'),
-          el('h3', '', empty),
-          !isLive && !ids.length ? btn('管理群組', () => manager.open(), 'plus', 'primary') : null,
-        ),
+      empty.replaceChildren(
+        icon(isLive ? 'live' : 'groups'),
+        el('h3', '', message),
+        !isLive && !ids.length ? btn('管理群組', () => manager.open(), 'plus', 'primary') : null,
       );
     }
-    const anchor = [...page.box.querySelectorAll('.card')].find(
-      (n) => n.getBoundingClientRect().top >= layout.bottom(),
-    );
-    const top = anchor?.getBoundingClientRect().top;
-    page.box.replaceChildren(wrap);
-    if (anchor && window.scrollY > 120 && loading) {
-      const same = [...wrap.querySelectorAll('.card')].find((n) => n.href === anchor.href);
-      if (same) window.scrollBy(0, same.getBoundingClientRect().top - top);
+    if (anchor) {
+      const delta = anchor.node.getBoundingClientRect().top - anchor.top;
+      if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
     }
   }
   function mount() {
@@ -469,7 +524,7 @@
       history.replaceState(null, '', '/');
       manager.open();
     } else if (key && key !== previous) {
-      count = 36;
+      count = pageSize;
       window.scrollTo(0, 0);
       const g = state.groups.find((g) => g.id === key);
       if (g) {

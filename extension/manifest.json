@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "我的訂閱分組",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "在 YouTube 整理訂閱頻道、依群組看新片和直播。",
   "permissions": ["storage"],
   "host_permissions": ["https://www.youtube.com/*"],
