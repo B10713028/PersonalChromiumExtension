@@ -17,6 +17,11 @@ const SubYT = (() => {
       cache: 'no-store',
       signal: AbortSignal.timeout(16000),
     });
+    if (r.status === 429) {
+      const hint = r.headers.get('Retry-After');
+      const retry = Number(hint) ? Date.now() + Number(hint) * 1000 : Date.parse(hint);
+      throw Object.assign(Error('請求過於頻繁'), { retryAt: Math.max(Date.now() + 300000, retry || 0) });
+    }
     if (!r.ok || new URL(r.url).pathname !== path) throw Error('無法讀取訂閱頁，請檢查登入狀態。');
     return initial(await r.text());
   }
@@ -113,7 +118,7 @@ const SubYT = (() => {
     )
       return 'upcoming';
     if (
-      /(?:^|_)LIVE(?:_NOW)?\b/.test(styles) ||
+      /(?:^|[ _])LIVE(?:_NOW)?\b/.test(styles) ||
       /^(?:直播|直播中|正在直播|LIVE|LIVE NOW)$|人正在觀看| watching now/i.test(labels)
     )
       return 'live';
@@ -154,11 +159,53 @@ const SubYT = (() => {
       if (!name && channel) name = lines[0];
       const labels = [...badges, ...lines, text(v.publishedTimeText), text(v.viewCountText)].filter(Boolean);
       let kind = kindFrom(labels.join(' · '), styles.join(' '), streamTab);
-      if (kind === 'video' && badges.some((b) => /^(直播|直播中|LIVE)$/i.test(b))) kind = 'live';
+      if (kind !== 'upcoming' && badges.some((b) => /^(直播|直播中|正在直播|LIVE|LIVE NOW)$/i.test(b)))
+        kind = 'live';
       cards.set(id, { id, title, kind, channel, name: name || '', time: 0 });
       return false;
     });
     return [...cards.values()];
+  }
+  // Some channels without a Streams tab return their Home tab (including
+  // recommendations from other channels). Only trust the selected Streams tab.
+  function channelStreams(contents, id) {
+    const tabs =
+      contents?.twoColumnBrowseResultsRenderer?.tabs || contents?.singleColumnBrowseResultsRenderer?.tabs;
+    const selected = tabs?.find((t) => t.tabRenderer?.selected)?.tabRenderer;
+    const endpoint = selected?.endpoint;
+    const owner = endpoint?.browseEndpoint?.browseId;
+    const path =
+      endpoint?.commandMetadata?.webCommandMetadata?.url || endpoint?.browseEndpoint?.canonicalBaseUrl;
+    if (!selected?.content || !path || (owner && owner !== id)) throw Error('無法確認頻道直播分頁');
+    if (!/\/streams(?:[/?#]|$)/.test(path)) return [];
+    return feedCards(selected.content, true).filter((v) => !v.channel || v.channel === id);
+  }
+
+  function guideLive(channels) {
+    const found = new Set();
+    const byPath = new Map();
+    for (const { id, handle } of channels) {
+      byPath.set('/channel/' + id, id);
+      if (handle) byPath.set('/' + handle.toLowerCase(), id);
+    }
+    for (const row of document.querySelectorAll('ytd-guide-entry-renderer')) {
+      const marker =
+        '[line-end-style*="live" i], [is-live], [badge-style*="live" i], .badge-style-type-live-now, #live-badge:not([hidden])';
+      const a = row.querySelector('a[href]');
+      if (
+        !a ||
+        !(
+          row.matches(marker) ||
+          row.querySelector(marker) ||
+          /直播中|正在直播|live now|currently live/i.test(a.getAttribute('aria-label') || '')
+        )
+      )
+        continue;
+      const path = a.pathname.match(/^\/(?:@[^/]+|channel\/[^/]+)/)?.[0];
+      const id = byPath.get(path?.startsWith('/@') ? path.toLowerCase() : path);
+      if (id) found.add(id);
+    }
+    return [...found];
   }
   // Additional rows that YouTube renders after the user scrolls the native list.
   function visibleChannels(known, doc = document) {
@@ -223,6 +270,8 @@ const SubYT = (() => {
     avatarUrl,
     rss,
     feedCards,
+    channelStreams,
+    guideLive,
     visibleChannels,
     visibleStreams,
     kindFrom,

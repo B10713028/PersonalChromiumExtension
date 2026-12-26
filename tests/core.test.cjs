@@ -90,6 +90,30 @@ test('distinguish on air, scheduled, replay, and ordinary videos', () => {
   assert.equal(yt.kindFrom('300 watching now', ''), 'live');
   assert.equal(yt.kindFrom('Scheduled for 6pm', ''), 'upcoming');
 });
+test('channel check trusts the selected Streams tab, not Home recommendations or titles', () => {
+  const tab = {
+    selected: true,
+    endpoint: {
+      browseEndpoint: { browseId: a },
+      commandMetadata: { webCommandMetadata: { url: '/@test/streams' } },
+    },
+    content: ['UPCOMING', 'LIVE', 'DEFAULT'].map((tag, i) => ({
+      lockupViewModel: {
+        contentId: clip(i).id,
+        metadata: { lockupMetadataViewModel: { title: { content: 'LIVE recorded' } } },
+        badge: { thumbnailBadgeViewModel: { badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_' + tag } },
+      },
+    })),
+  };
+  const contents = { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: tab }] } };
+  assert.deepEqual(
+    yt.channelStreams(contents, a).map((v) => v.kind),
+    ['upcoming', 'live', 'replay'],
+  );
+  assert.throws(() => yt.channelStreams(contents, b));
+  tab.endpoint.commandMetadata.webCommandMetadata.url = '/@test/featured';
+  assert.deepEqual(yt.channelStreams(contents, a), []);
+});
 test('300 subscriptions across 15 groups', () => {
   const ids = Array.from({ length: 300 }, (_, n) => channel(n));
   const cache = Object.fromEntries(

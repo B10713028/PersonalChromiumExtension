@@ -411,6 +411,7 @@
     const ids = group?.ids || [];
     const loading = isLive ? data.checking() : ids.some(data.loading);
     const failed = ids.filter(data.failed);
+    const scanNote = isLive ? data.scanNote() : '';
     const signature = JSON.stringify([
       key,
       group?.name,
@@ -420,6 +421,7 @@
       failed,
       live.at,
       live.problem,
+      scanNote,
       ids.map((id) => [id, cache[id]?.at, channelLabel(id)]),
       isLive ? live.items : ids.map((id) => cache[id]?.items.map((v) => live.status[v.id]?.kind)),
     ]);
@@ -442,7 +444,7 @@
       refresh.lastChild.textContent = loading ? '更新中…' : '重新整理';
     }
     refresh.onclick = () => {
-      data.refreshLive();
+      data.refreshLive(true);
       if (group) data.refresh(failed.length ? failed : ids, true);
       content(key);
     };
@@ -466,8 +468,8 @@
         el(
           'p',
           'subtle',
-          (live.at ? '上次取得 ' + new Date(live.at).toLocaleTimeString('zh-TW') + ' · ' : '') +
-            '依 YouTube 訂閱頁目前提供的直播整理，可能未列出全部。 ',
+          (live.at ? '訂閱動態更新於 ' + new Date(live.at).toLocaleTimeString('zh-TW') + ' · ' : '') +
+            (scanNote ? scanNote + ' · ' : ''),
           link('/feed/subscriptions', '', '查看原始訂閱頁'),
         ),
       );
@@ -481,7 +483,7 @@
         : isLive
           ? live.problem
             ? '暫時無法確認直播狀態'
-            : '目前取得的訂閱內容中沒有直播'
+            : '目前尚未找到直播'
           : !ids.length
             ? '這個群組還沒有頻道'
             : failed.length
@@ -591,7 +593,7 @@
   chrome.runtime.onMessage.addListener((m) => {
     if (m.type === 'manage') manager.open();
   });
-  const tick = () => data.tick(activeView() === 'live');
+  const tick = () => data.tick();
   document.addEventListener('visibilitychange', tick);
   navigate();
   data.classifyStreams();

@@ -12,15 +12,13 @@ async function subscriptionData(redraw, notify) {
     active = new Set();
   let subs = {},
     syncing,
-    checking,
     running = false,
-    refreshTimer,
-    lastAttempt = 0;
-  const live = { items: [], status: {}, at: 0, problem: '' };
+    refreshTimer;
+  const streams = subscriptionLive(state, redraw, persist);
   function set(key, value) {
     if (params.includes(key)) state[key] = value ?? defaults()[key];
     if (key.startsWith('feed:')) cache[key.slice(5)] = value;
-    if (key === 'live' && value) Object.assign(live, value);
+    streams.setLive(key, value);
     if (key === 'syncInfo') subs = value || {};
   }
   const stored = await local.get(null);
@@ -28,10 +26,11 @@ async function subscriptionData(redraw, notify) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     for (const [key, change] of Object.entries(changes)) set(key, change.newValue);
-    if (changes.groups) {
+    if (changes.groups || changes.channels) {
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => tick(false), 350);
+      refreshTimer = setTimeout(tick, 350);
     }
+    if (changes.streamScan && Object.keys(changes).length === 1 && location.hash !== '#my-subs/live') return;
     redraw(Object.keys(changes).every((key) => key.startsWith('feed:')));
   });
   function persist(data) {
@@ -115,70 +114,6 @@ async function subscriptionData(redraw, notify) {
       save('channels');
     }
   }
-  async function checkLive() {
-    try {
-      const cards = SubYT.feedCards(await SubYT.page('/feed/subscriptions'));
-      if (!cards.length) throw Error('沒有讀到影片');
-      const now = Date.now();
-      const status = Object.fromEntries(
-        Object.entries(live.status).filter(
-          ([, v]) => now - v.at < (v.kind === 'replay' ? 30 * 86400000 : ttl),
-        ),
-      );
-      for (const c of cards) {
-        if (c.kind !== 'video') status[c.id] = { kind: c.kind, at: now };
-        else if (status[c.id]?.kind === 'live') status[c.id] = { kind: 'replay', at: now };
-        else if (status[c.id]?.kind === 'upcoming') delete status[c.id];
-      }
-      live.items = cards.filter((c) => c.kind === 'live');
-      Object.assign(live, { status, at: now, problem: '' });
-      await persist({ live });
-    } catch {
-      live.problem = live.at
-        ? '無法更新直播，暫時顯示上次的結果。'
-        : '無法讀取訂閱頁，請確認已登入 YouTube。';
-    } finally {
-      checking = null;
-      redraw();
-    }
-  }
-  function refreshLive() {
-    if (!checking) {
-      lastAttempt = Date.now();
-      checking = checkLive();
-      redraw();
-    }
-    return checking;
-  }
-  function observeSubscriptions() {
-    if (location.pathname !== '/feed/subscriptions') return;
-    const items = new Map(live.items.map((v) => [v.id, v]));
-    let changed = false;
-    for (const card of SubYT.visibleStreams()) {
-      if (live.status[card.id]?.kind === card.kind && (card.kind !== 'live' || items.has(card.id))) continue;
-      live.status[card.id] = { kind: card.kind, at: Date.now() };
-      if (card.kind === 'live') items.set(card.id, card);
-      else items.delete(card.id);
-      changed = true;
-    }
-    if (changed) {
-      live.items = [...items.values()];
-      persist({ live });
-    }
-  }
-  function classifyStreams() {
-    if (!location.pathname.endsWith('/streams')) return;
-    const script = [...document.scripts].find((s) => !s.src && s.textContent.includes('var ytInitialData ='));
-    if (!script) return;
-    try {
-      const items = SubYT.feedCards(SubYT.initial(script.textContent), true);
-      if (!items.length) return;
-      for (const card of items) live.status[card.id] = { kind: card.kind, at: Date.now() };
-      persist({ live });
-    } catch {
-      /* Channel pages may be unavailable. */
-    }
-  }
   async function readFeed(id) {
     active.add(id);
     try {
@@ -223,7 +158,7 @@ async function subscriptionData(redraw, notify) {
     } else next.forEach((id) => queue.add(id));
     pump();
   }
-  function tick(isLive) {
+  function tick() {
     if (document.hidden || !chrome.runtime?.id) return;
     const now = Date.now();
     if (
@@ -233,28 +168,23 @@ async function subscriptionData(redraw, notify) {
       subs.tried = now;
       sync(false);
     }
-    if (now - Math.max(live.at, lastAttempt) > (isLive ? 59000 : ttl) && (isLive || state.groups.length))
-      refreshLive();
+    streams.tickLive();
     refresh(unique(state.groups.flatMap((g) => g.ids)), false, false);
   }
   return {
     state,
     cache,
-    live,
+    ...streams,
     save,
     sync,
     refresh,
     tick,
-    refreshLive,
     collectRows,
-    observeSubscriptions,
-    classifyStreams,
     allChannels,
     channelLabel,
     avatar,
     progress: () => progress,
     message: () => progress || subs.note || '',
-    checking: () => Boolean(checking),
     loading: (id) => queue.has(id) || active.has(id),
     failed: (id) => retry.has(id),
   };
