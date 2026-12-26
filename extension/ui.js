@@ -52,6 +52,21 @@ const SubUI = (() => {
     node.href = href;
     return node;
   }
+  function avatar(label, src) {
+    const box = el('span', 'avatar', [...label][0] || '?');
+    const url = SubYT.avatarUrl(src);
+    if (url) {
+      const image = el('img');
+      image.alt = '';
+      image.loading = 'lazy';
+      image.draggable = false;
+      image.referrerPolicy = 'no-referrer';
+      image.onerror = () => image.remove();
+      image.src = url;
+      box.append(image);
+    }
+    return box;
+  }
   function input(label, value = '', type = 'text') {
     const item = el('input');
     item.type = type;
@@ -111,5 +126,5 @@ const SubUI = (() => {
       }
     });
   }
-  return { el, icon, btn, tool, link, input, select, checkbox, surface, draggable, dropTarget };
+  return { el, icon, btn, tool, link, avatar, input, select, checkbox, surface, draggable, dropTarget };
 })();

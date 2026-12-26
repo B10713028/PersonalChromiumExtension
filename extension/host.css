@@ -11,6 +11,9 @@ my-subs-mini {
 }
 my-subs-page[ready] {
   min-height: calc(100vh - 60px);
+  min-width: 0;
+  container-type: inline-size;
+  overflow-anchor: none;
 }
 my-subs-page:not([ready]) {
   display: none;

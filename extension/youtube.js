@@ -25,11 +25,43 @@ const SubYT = (() => {
     for (const child of Object.values(value)) visit(child, fn);
   }
   const text = (t) => t?.content || t?.simpleText || t?.runs?.map((r) => r.text).join('') || '';
+  function avatarUrl(raw) {
+    if (typeof raw !== 'string' || raw.length > 2048) return '';
+    try {
+      const url = new URL(raw, 'https://www.youtube.com');
+      if (
+        url.protocol === 'https:' &&
+        /(^|\.)(ytimg\.com|ggpht\.com|googleusercontent\.com)$/.test(url.hostname)
+      )
+        return url.href;
+    } catch {
+      /* A missing or malformed avatar uses the channel initial. */
+    }
+    return '';
+  }
+  function channelAvatar(c) {
+    const sources =
+      c.thumbnail?.thumbnails ||
+      c.avatar?.thumbnails ||
+      c.contentImage?.avatarViewModel?.image?.sources ||
+      c.contentImage?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources ||
+      [];
+    return avatarUrl((sources.find((s) => s.width >= 48) || sources[0])?.url);
+  }
+  function mergeChannel(map, c) {
+    if (typeof c?.id !== 'string' || !channelId.test(c.id) || typeof c.name !== 'string' || !c.name.trim())
+      return;
+    const old = map.get(c.id);
+    const handle =
+      typeof c.handle === 'string' && c.handle.startsWith('@') ? c.handle.slice(0, 200) : old?.handle || '';
+    const avatar = avatarUrl(c.avatar) || old?.avatar;
+    map.set(c.id, { id: c.id, name: c.name.trim().slice(0, 150), handle, ...(avatar ? { avatar } : {}) });
+  }
   function channelList(contents) {
     const channels = new Map();
     let more = false;
     visit(contents, (node) => {
-      if (node.continuationItemRenderer) more = true;
+      if (node.continuationItemRenderer || node.nextContinuationData?.continuation) more = true;
       const c = node.channelRenderer || node.gridChannelRenderer || node.lockupViewModel;
       if (!c) return;
       const id = c.channelId || c.contentId;
@@ -39,7 +71,12 @@ const SubYT = (() => {
           c.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl ||
           c.rendererContext?.commandContext?.onTap?.innertubeCommand?.commandMetadata?.webCommandMetadata
             ?.url;
-        channels.set(id, { id, name, handle: path?.startsWith('/@') ? path.split('/')[1] : '' });
+        mergeChannel(channels, {
+          id,
+          name,
+          handle: path?.startsWith('/@') ? path.split('/')[1] : '',
+          avatar: channelAvatar(c),
+        });
         return false;
       }
     });
@@ -124,10 +161,10 @@ const SubYT = (() => {
     return [...cards.values()];
   }
   // Additional rows that YouTube renders after the user scrolls the native list.
-  function visibleChannels(known) {
-    const handles = new Map(known.map((c) => [c.handle, c.id]));
+  function visibleChannels(known, doc = document) {
+    const handles = new Map(known.filter((c) => c.handle).map((c) => [c.handle, c.id]));
     const result = new Map();
-    for (const row of document.querySelectorAll(
+    for (const row of doc.querySelectorAll(
       'ytd-browse:not([hidden]) ytd-channel-renderer, ytd-browse:not([hidden]) yt-lockup-view-model',
     )) {
       const link = row.querySelector('a[href^="/channel/"],a[href^="/@"]');
@@ -140,7 +177,9 @@ const SubYT = (() => {
       const name =
         row.querySelector('#channel-title, #text.ytd-channel-name, h3')?.textContent.trim() ||
         link?.textContent.trim();
-      if (channelId.test(id) && name) result.set(id, { id, name, handle });
+      const img = row.querySelector('img');
+      if (channelId.test(id) && name)
+        mergeChannel(result, { id, name, handle, avatar: img?.currentSrc || img?.src });
     }
     return [...result.values()];
   }
@@ -172,6 +211,17 @@ const SubYT = (() => {
     }
     return [...result.values()];
   }
-  return { initial, page, channelList, rss, feedCards, visibleChannels, visibleStreams, kindFrom };
+  return {
+    initial,
+    page,
+    channelList,
+    mergeChannel,
+    avatarUrl,
+    rss,
+    feedCards,
+    visibleChannels,
+    visibleStreams,
+    kindFrom,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = SubYT;

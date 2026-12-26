@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "我的訂閱分組",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在 YouTube 整理訂閱頻道、依群組看新片和直播。",
   "permissions": ["storage"],
   "host_permissions": ["https://www.youtube.com/*"],
@@ -9,7 +9,13 @@
   "action": { "default_title": "管理訂閱群組與側欄" },
   "content_scripts": [
     {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["current-channel.js"],
+      "world": "MAIN"
+    },
+    {
       "matches": ["https://www.youtube.com/feed/channels*"],
+      "all_frames": true,
       "js": ["channel-rows.js"],
       "world": "MAIN",
       "run_at": "document_idle"
@@ -17,7 +23,17 @@
     {
       "matches": ["https://www.youtube.com/*"],
       "exclude_matches": ["https://www.youtube.com/embed/*", "https://www.youtube.com/live_chat*"],
-      "js": ["core.js", "youtube.js", "ui.js", "manager.js", "data.js", "app.js"],
+      "js": [
+        "core.js",
+        "youtube.js",
+        "subscriptions.js",
+        "ui.js",
+        "layout.js",
+        "manager.js",
+        "quick-add.js",
+        "data.js",
+        "app.js"
+      ],
       "css": ["host.css"],
       "run_at": "document_idle"
     }

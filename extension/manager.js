@@ -6,6 +6,53 @@ function subscriptionManager(api) {
   document.body.append(host);
   const modal = el('dialog');
   box.append(modal);
+  let shortcut = null;
+  function place() {
+    if (!shortcut || !modal.open || !modal.classList.contains('anchored')) return;
+    const bounds = shortcut.getBoundingClientRect();
+    const w = document.documentElement.clientWidth,
+      h = window.innerHeight;
+    const above = bounds.top - 16,
+      below = h - bounds.bottom - 16;
+    const up = below < Math.min(380, modal.scrollHeight) && above > below;
+    const center = Math.max(above, below) < 190;
+    modal.style.maxHeight = (center ? h - 20 : up ? above : below) + 'px';
+    modal.style.left =
+      Math.max(8, Math.min(w - modal.offsetWidth - 8, bounds.right - modal.offsetWidth)) + 'px';
+    modal.style.top =
+      Math.max(
+        8,
+        center ? (h - modal.offsetHeight) / 2 : up ? bounds.top - modal.offsetHeight - 6 : bounds.bottom + 6,
+      ) + 'px';
+  }
+  function dismissShortcut() {
+    if (shortcut && modal.open) modal.close();
+  }
+  function resetPosition() {
+    modal.classList.remove('anchored');
+    modal.style.removeProperty('max-height');
+    modal.style.removeProperty('left');
+    modal.style.removeProperty('top');
+  }
+  modal.addEventListener('close', () => {
+    if (!modal.open) {
+      shortcut = null;
+      resetPosition();
+    }
+  });
+  modal.addEventListener('click', (event) => {
+    if (event.target !== modal || !shortcut) return;
+    const r = modal.getBoundingClientRect();
+    if (
+      event.clientX < r.left ||
+      event.clientX > r.right ||
+      event.clientY < r.top ||
+      event.clientY > r.bottom
+    )
+      modal.close();
+  });
+  window.addEventListener('resize', place);
+  new ResizeObserver(place).observe(modal);
   let current = '',
     query = '',
     selected = new Set(),
@@ -24,6 +71,7 @@ function subscriptionManager(api) {
     if (!modal.open) modal.showModal();
   }
   function groupName(group, back, channel) {
+    resetPosition();
     const field = input('群組名稱', group?.name);
     field.maxLength = 100;
     const error = el('small', 'warn');
@@ -60,37 +108,61 @@ function subscriptionManager(api) {
       ),
     );
     field.onkeydown = (e) => {
-      if (e.key === 'Enter' && !e.isComposing) commit();
+      if (e.key !== 'Enter') return;
+      e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
+      // Closing the dialog gives focus back to the add button. Prevent the
+      // default Enter click from opening the dialog again on that button.
+      e.preventDefault();
+      if (!e.repeat) commit();
     };
     field.focus();
     field.select();
   }
-  function quick(id) {
+  function quick(id, anchor = null, title = '') {
+    shortcut = anchor;
+    resetPosition();
+    if (anchor) modal.classList.add('anchored');
     const list = el('div', 'stack scroll');
-    for (const g of state.groups)
-      list.append(
-        checkbox(g.name, g.ids.includes(id), (checked) => {
-          const existing = state.groups.find((item) => item.id === g.id);
-          if (!existing) return;
-          assign(existing, [id], !checked);
-          save('groups');
-        }),
-      );
+    const search = input('搜尋群組', '', 'search');
+    const empty = el('small', 'muted', state.groups.length ? '沒有符合的群組' : '還沒有群組，請先新增。');
+    for (const g of state.groups) {
+      const choice = checkbox(g.name, g.ids.includes(id), (checked) => {
+        const existing = state.groups.find((item) => item.id === g.id);
+        if (!existing) return;
+        assign(existing, [id], !checked);
+        save('groups');
+      });
+      list.append(choice);
+    }
+    list.append(empty);
+    search.oninput = () => {
+      let found = false;
+      for (const item of list.querySelectorAll('label')) {
+        item.hidden = !item.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
+        if (!item.hidden) found = true;
+      }
+      empty.hidden = found;
+    };
+    search.oninput();
     frame(
-      channelLabel(id),
+      anchor ? '加入群組' : channelLabel(id),
       el(
         'div',
         'pad stack',
-        el('small', '', '勾選要加入的群組，可複選'),
+        el('small', 'clip', title || '勾選要加入的群組，可複選'),
+        search,
         list,
         el(
           'footer',
           'bar',
-          btn('新增群組', () => groupName(null, () => quick(id), id), 'plus'),
+          btn('新增群組', () => groupName(null, () => quick(id, anchor, title), id), 'plus'),
           btn('完成', () => modal.close(), null, 'primary'),
         ),
       ),
     );
+    place();
+    if (anchor) search.focus({ preventScroll: true });
   }
 
   function settings() {
@@ -321,6 +393,7 @@ function subscriptionManager(api) {
         const row = el(
           'div',
           'bar entry',
+          api.avatar(id),
           checkbox(channelLabel(id), selected.has(id), (v) => {
             if (v) selected.add(id);
             else selected.delete(id);
@@ -356,10 +429,7 @@ function subscriptionManager(api) {
       'refresh',
     );
     const main = el('main', 'stack', heading, el('div', 'bar', search, sync), actions, list);
-    if (api.message())
-      main.append(
-        el('small', 'warn', api.message(), ' ', SubUI.link('/feed/channels', '', '開啟完整訂閱清單')),
-      );
+    main.append(el('small', 'syncStatus warn', api.message()));
     return el('div', 'editor', left, main);
   }
   function render() {
@@ -390,5 +460,11 @@ function subscriptionManager(api) {
     query = '';
     render();
   }
-  return { open, quick, add: () => groupName(null), dialog: modal };
+  function updateSync() {
+    const status = modal.querySelector('.syncStatus');
+    if (!status || !modal.open) return;
+    if (status.textContent && !api.message()) render();
+    else status.textContent = api.message();
+  }
+  return { open, quick, updateSync, dismissShortcut, add: () => groupName(null), dialog: modal };
 }

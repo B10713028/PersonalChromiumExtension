@@ -14,6 +14,7 @@
     channels: '訂閱頻道',
   };
   const home = '/#my-subs/';
+  const layout = subscriptionLayout(page.host);
   const path = { history: '/feed/history', playlists: '/feed/playlists', live: home + 'live' };
   let timer,
     renderTimer,
@@ -50,6 +51,7 @@
     save('groups');
   }
   const manager = subscriptionManager({ ...data, names, sections, notify, reorder });
+  const updateShortcut = subscriptionShortcut(data, manager);
   function collapseDrawer() {
     if (
       !document.querySelector('ytd-app[guide-persistent-and-visible]') &&
@@ -62,10 +64,31 @@
       location.assign(home + key);
       return;
     }
-    if (activeView() !== key) history.pushState(null, '', home + key);
+    if (activeView() !== key) history.pushState(history.state, '', home + key);
     collapseDrawer();
     navigate();
   }
+  // YouTube already considers /#my-subs/... to be Home, so its own router
+  // can discard a logo click. Keep modifier clicks and other pages native.
+  window.addEventListener(
+    'click',
+    (event) => {
+      if (!activeView() || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+        return;
+      const logo = event
+        .composedPath()
+        .find((node) =>
+          node.matches?.('ytd-masthead a#logo, ytd-topbar-logo-renderer a, #masthead-container a#logo'),
+        );
+      if (!logo || logo.pathname !== '/') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      history.pushState(history.state, '', '/');
+      navigate();
+      window.scrollTo(0, 0);
+    },
+    true,
+  );
   function localLink(key, cls, ...parts) {
     const a = link(home + key, cls, ...parts);
     a.onclick = (e) => {
@@ -90,12 +113,7 @@
   }
   function channelRow(id) {
     const label = channelLabel(id);
-    const a = link(
-      '/channel/' + id + '/videos',
-      'channel grow',
-      el('span', 'avatar', [...label][0]),
-      el('span', 'clip', label),
-    );
+    const a = link('/channel/' + id + '/videos', 'channel grow', data.avatar(id), el('span', 'clip', label));
     a.title = label + ' · 影片';
     a.draggable = false;
     a.addEventListener('click', (e) => e.stopPropagation());
@@ -118,7 +136,7 @@
     const rows = el('div');
     function update() {
       rows.replaceChildren();
-      for (const id of data.allChannels()) {
+      for (const { id } of state.channels) {
         if (channelLabel(id).toLowerCase().includes(term.trim().toLowerCase())) rows.append(channelRow(id));
       }
       if (!rows.childElementCount)
@@ -147,9 +165,10 @@
         action,
       ),
     );
+    if (key === 'channels' && data.progress()) part.append(el('small', 'syncNote', data.progress()));
     if (!open) return part;
     if (key === 'channels') {
-      if (data.message()) part.append(link('/feed/channels', 'syncNote', data.message()));
+      if (data.message() && !data.progress()) part.append(link('/feed/channels', 'syncNote', data.message()));
       part.append(channels());
       return part;
     }
@@ -414,7 +433,9 @@
         ),
       );
     }
-    const anchor = [...page.box.querySelectorAll('.card')].find((n) => n.getBoundingClientRect().top >= 56);
+    const anchor = [...page.box.querySelectorAll('.card')].find(
+      (n) => n.getBoundingClientRect().top >= layout.bottom(),
+    );
     const top = anchor?.getBoundingClientRect().top;
     page.box.replaceChildren(wrap);
     if (anchor && window.scrollY > 120 && loading) {
@@ -430,10 +451,13 @@
     if (bar && mini.host.parentNode !== bar) bar.prepend(mini.host);
     if (main && activeView() && page.host.parentNode !== main) main.append(page.host);
     if (!activeView()) page.host.remove();
+    layout.schedule();
   }
   function render() {
     if (!chrome.runtime?.id || dragging) return;
     sidebar();
+    manager.updateSync();
+    updateShortcut();
     const key = activeView();
     if (key && key !== 'manage') content(key);
     for (const item of [side, mini, page]) item.host.setAttribute('ready', '');
@@ -464,6 +488,7 @@
       return;
     }
     if (!side.host.isConnected || (activeView() && !page.host.isConnected) || !mini.host.isConnected) mount();
+    if (activeView()) layout.schedule();
     if (['/feed/channels', '/feed/subscriptions'].includes(location.pathname) && !channelPageTimer)
       channelPageTimer = setTimeout(() => {
         channelPageTimer = null;

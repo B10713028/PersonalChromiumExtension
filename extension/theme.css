@@ -34,6 +34,48 @@
 * {
   box-sizing: border-box;
 }
+[hidden] {
+  display: none !important;
+}
+.shortcut {
+  display: inline-flex;
+  align-items: center;
+  padding-inline-start: 6px;
+  vertical-align: middle;
+}
+.shortcut button.tool {
+  background: var(--soft);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+.shortcut button.tool:hover {
+  background: var(--hover);
+}
+dialog.anchored {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(310px, calc(100vw - 20px));
+  border-radius: 14px;
+}
+dialog.anchored::backdrop {
+  background: transparent;
+}
+dialog.anchored header {
+  padding: 14px 14px 0;
+}
+dialog.anchored .pad {
+  padding: 10px 14px 14px;
+}
+dialog.anchored .scroll {
+  gap: 4px;
+  max-height: min(300px, 40dvh);
+}
+dialog.anchored footer {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
 h1,
 h2,
 h3,
@@ -264,6 +306,9 @@ section .bar {
   padding-left: 9px;
 }
 .avatar {
+  position: relative;
+  overflow: hidden;
+  height: 25px;
   flex: none;
   border-radius: 50%;
   background: var(--soft);
@@ -273,6 +318,13 @@ section .bar {
   font-size: 12px;
   width: 25px;
   line-height: 25px;
+}
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .nested {
   padding-left: 15px;
@@ -325,14 +377,11 @@ section .bar {
   background: transparent;
 }
 .page {
-  padding: 22px clamp(16px, 3vw, 56px) 64px;
+  padding: calc(22px + var(--subs-offset, 0px)) clamp(12px, 3cqw, 56px) 64px;
   min-height: calc(100vh - 60px);
 }
-.body {
-  max-width: 2100px;
-  margin: auto;
-}
 .body header {
+  flex-wrap: wrap;
   gap: 14px;
   margin-bottom: 20px;
 }
@@ -370,7 +419,7 @@ small a {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(clamp(246px, 22cqw, 314px), 100%), 1fr));
   gap: 28px 18px;
 }
 .card {
@@ -457,7 +506,9 @@ dialog {
   border: 1px solid var(--line);
   border-radius: 18px;
   width: min(420px, 92vw);
-  max-height: 88vh;
+  max-height: min(92dvh, calc(100dvh - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
   box-shadow: 0 16px 80px #0003;
   margin: auto;
 }
@@ -505,7 +556,7 @@ footer {
 }
 .editor {
   display: grid;
-  grid-template-columns: 215px 1fr;
+  grid-template-columns: 215px minmax(0, 1fr);
   height: min(560px, 63vh);
 }
 .editor aside {
@@ -541,7 +592,8 @@ footer {
   padding: 6px 0;
 }
 .entry .check {
-  width: 54%;
+  width: 48%;
+  min-width: 0;
 }
 .entry small,
 .warn {
@@ -562,14 +614,76 @@ hr {
 .preview .muted {
   margin: 5px 16px;
 }
-@media (max-width: 720px) {
+@container (max-width: 650px) {
+  .headIcon {
+    display: none;
+  }
+  h1 {
+    font-size: 20px;
+  }
+  .body header {
+    gap: 8px;
+  }
+  .filters button {
+    padding: 6px 10px;
+  }
+}
+@container (max-width: 430px) {
+  .body header .grow {
+    flex: 1 0 100%;
+  }
+  .filters .spacer {
+    width: 100%;
+  }
+}
+.syncStatus:empty {
+  display: none;
+}
+@media (max-width: 720px), (max-height: 480px) {
   .editor {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
   .editor aside {
     flex-direction: row;
     overflow: auto;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 8px;
+  }
+  .editor aside button {
+    flex: none;
+    max-width: 75vw;
+  }
+  .editor main > .bar,
+  .pad label.bar,
+  footer.bar {
+    flex-wrap: wrap;
+  }
+  .editor input[type='search'] {
+    flex: 1 0 115px;
+  }
+  .editor .list {
+    overflow: visible;
+  }
+  .entry .check {
+    flex: 1;
+    width: auto;
+  }
+  .entry small:not(:empty) {
+    order: 4;
+    flex-basis: 100%;
+    padding-left: 34px;
+  }
+  .entry {
+    flex-wrap: wrap;
+  }
+  .pad,
+  dialog header {
+    padding: 12px;
+  }
+  .editor .actions select {
+    max-width: 100%;
   }
   .editor main {
     padding: 12px;
@@ -579,11 +693,5 @@ hr {
   }
   .tabs button {
     padding: 6px 8px;
-  }
-  .headIcon {
-    display: none;
-  }
-  h1 {
-    font-size: 20px;
   }
 }

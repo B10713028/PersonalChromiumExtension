@@ -1,6 +1,7 @@
 async function subscriptionData(redraw, notify) {
   const local = chrome.storage.local;
   const { unique, defaults, channelId } = SubCore;
+  let progress = '';
   const state = defaults(),
     cache = Object.create(null);
   const params = Object.keys(state);
@@ -42,40 +43,73 @@ async function subscriptionData(redraw, notify) {
   const allChannels = () =>
     unique([...state.channels.map((c) => c.id), ...state.groups.flatMap((g) => g.ids)]);
   const channelLabel = (id) => state.channels.find((c) => c.id === id)?.name || cache[id]?.name || id;
+  const avatar = (id) => SubUI.avatar(channelLabel(id), state.channels.find((c) => c.id === id)?.avatar);
 
   // Never discard an existing subscription list on logout, an empty response or an incomplete page.
   async function readChannels(manual) {
+    const map = new Map();
+    const report = (count) => {
+      progress = '同步中 · 已取得 ' + count + ' 個頻道';
+      redraw();
+    };
+    report(0);
     try {
       const { channels, more } = SubYT.channelList(await SubYT.page('/feed/channels'));
       if (!channels.length) throw Error('尚未讀到頻道，請確認 YouTube 登入狀態。');
-      const map = new Map((more ? state.channels : []).map((c) => [c.id, c]));
       channels.forEach((c) => map.set(c.id, c));
+      report(map.size);
+      if (more) await loadSubscriptionPages(map, report);
+      const previous = new Map(state.channels.map((c) => [c.id, c]));
+      for (const channel of map.values()) {
+        const before = previous.get(channel.id);
+        if (!channel.avatar && before?.avatar) channel.avatar = before.avatar;
+        if (!channel.handle && before?.handle) channel.handle = before.handle;
+      }
       state.channels = [...map.values()];
       state.synced = Date.now();
-      subs = { note: more ? '訂閱清單尚未載入完畢，請開啟完整清單並捲到底。' : '', more };
+      subs = { note: '', more: false, version: 2 };
       await persist({ channels: state.channels, synced: state.synced, syncInfo: subs });
       if (manual) notify('已取得 ' + state.channels.length + ' 個訂閱頻道');
     } catch (e) {
-      subs.note = '同步未完成，請確認已登入 YouTube 並重試。';
+      subs = {
+        ...subs,
+        tried: Date.now(),
+        more: true,
+        note: map.size
+          ? '同步中斷，已讀取 ' + map.size + ' 個頻道，請重試。'
+          : '同步未完成，請確認已登入 YouTube 並重試。',
+      };
+      if (map.size) {
+        const partial = new Map(state.channels.map((c) => [c.id, c]));
+        for (const c of map.values()) SubYT.mergeChannel(partial, c);
+        state.channels = [...partial.values()];
+        await persist({ channels: state.channels, syncInfo: subs });
+      }
       if (manual) notify(subs.note);
     } finally {
+      progress = '';
       syncing = null;
       redraw();
     }
   }
   function sync(manual = true) {
-    return (syncing ||= readChannels(manual));
+    if (syncing) return syncing;
+    // Multiple visible windows can share a single full subscription refresh.
+    if (!navigator.locks) return (syncing = readChannels(manual));
+    syncing = navigator.locks.request('my-subs:refresh-channels', { ifAvailable: true }, async (lock) => {
+      if (lock) return readChannels(manual);
+      if (manual) notify('另一個 YouTube 分頁正在同步訂閱');
+      syncing = null;
+    });
+    return syncing;
   }
   function collectRows(extra = []) {
     if (location.pathname !== '/feed/channels') return;
     const rows = [...extra, ...SubYT.visibleChannels(state.channels)];
     if (!rows.length) return;
     const map = new Map(state.channels.map((c) => [c.id, c]));
-    for (const c of rows) {
-      if (channelId.test(c.id) && typeof c.name === 'string' && c.name && !map.has(c.id))
-        map.set(c.id, { id: c.id, name: c.name.slice(0, 150) });
-    }
-    if (map.size !== state.channels.length) {
+    for (const c of rows) SubYT.mergeChannel(map, c);
+    if (JSON.stringify([...map.values()]) !== JSON.stringify(state.channels)) {
       state.channels = [...map.values()];
       save('channels');
     }
@@ -191,7 +225,7 @@ async function subscriptionData(redraw, notify) {
   function tick(isLive) {
     if (document.hidden || !chrome.runtime?.id) return;
     const now = Date.now();
-    if (now - state.synced > ttl && now - (subs.tried || 0) > ttl) {
+    if ((subs.version !== 2 || subs.more || now - state.synced > ttl) && now - (subs.tried || 0) > ttl) {
       subs.tried = now;
       sync(false);
     }
@@ -213,7 +247,9 @@ async function subscriptionData(redraw, notify) {
     classifyStreams,
     allChannels,
     channelLabel,
-    message: () => subs.note || '',
+    avatar,
+    progress: () => progress,
+    message: () => progress || subs.note || '',
     checking: () => Boolean(checking),
     loading: (id) => queue.has(id) || active.has(id),
     failed: (id) => retry.has(id),
