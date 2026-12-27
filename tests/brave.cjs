@@ -20,6 +20,61 @@ const channels = ids.map((channelId, i) => ({
   channelRenderer: { channelId, title: { simpleText: '攝影頻道 ' + (i + 1) } },
 }));
 const html = (contents) => '<script>var ytInitialData = ' + JSON.stringify({ contents }) + ';</script>';
+
+// Exercise the real import dialog with a storage write we can pause and reject.
+async function checkImportFailure(ctx, backup) {
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(4000);
+  await page.route('https://import.example/', (r) => r.fulfill({ contentType: 'text/html', body: '<body>' }));
+  await page.goto('https://import.example/');
+  for (const name of ['core', 'ui', 'youtube', 'live', 'data', 'manager'])
+    await page.addScriptTag({ path: path.join(dir, name + '.js') });
+  await page.evaluate(async () => {
+    window.messages = [];
+    const notify = (m) => messages.push(m);
+    const local = {
+      get: async () => ({ groups: [{ id: 'old', name: '原群組', ids: [] }], expanded: ['groups', 'old'] }),
+      set: (data) => {
+        window.pending = { data, ...Promise.withResolvers() };
+        return pending.promise;
+      },
+    };
+    window.chrome = {
+      runtime: { getURL: () => 'data:text/css,' },
+      storage: { local, onChanged: { addListener() {}, removeListener() {} } },
+    };
+    const signal = new AbortController().signal;
+    const api = await subscriptionData(() => {}, notify, signal);
+    window.snapshot = () => [api.state.groups.map((g) => g.name), api.state.expanded, messages];
+    subscriptionManager({ ...api, notify }, signal).open('backup');
+  });
+  await page.locator('input[type=file]').setInputFiles(backup);
+  const mode = page.locator('select');
+  await mode.selectOption('replace');
+  page.on('dialog', (dialog) => dialog.accept());
+  const submit = page.getByRole('button', { name: '確認匯入' });
+  const before = await page.evaluate(() => snapshot());
+  await submit.click();
+  assert.deepEqual(await page.evaluate(() => snapshot()), before);
+  assert.ok(await submit.isDisabled());
+  assert.ok(await mode.isDisabled());
+  assert.ok(await page.locator('input[type=file]').isDisabled());
+  const attempt = await page.evaluate(() => pending.data);
+  assert.deepEqual(attempt.groups.map((g) => g.name), ['工具']);
+  assert.deepEqual(attempt.expanded, ['groups']);
+  await page.evaluate(() => pending.reject(Error('write failed')));
+  await page.getByText(/匯入失敗/).waitFor();
+  assert.deepEqual(await page.evaluate(() => snapshot()), before);
+  assert.equal(await mode.inputValue(), 'replace');
+  await submit.click();
+  assert.deepEqual(await page.evaluate(() => pending.data), attempt);
+  await page.evaluate(() => pending.resolve());
+  await page.getByPlaceholder('搜尋頻道').waitFor();
+  assert.deepEqual(await page.evaluate(() => snapshot()), [['工具'], ['groups'], ['群組已匯入']]);
+  await page.close();
+  console.log('PASS delayed import, failed replacement, unchanged groups and retry');
+}
+
 const shell =
   '<!DOCTYPE html><html dark lang="zh-TW"><meta charset="utf-8"><body style="display:flex;background:#0f0f0f;margin:0"><div style="width:240px;height:100vh;overflow:auto;flex:none" id="guide-inner-content"><p>native list</p></div><ytd-page-manager style="flex:1" id="page-manager"><div>native content</div></ytd-page-manager></body></html>';
 const preferences = {
@@ -144,7 +199,7 @@ for (const [i, id] of ids.entries()) {
     const exported = JSON.parse(require('node:fs').readFileSync(await (await download).path(), 'utf8'));
     assert.equal(exported.kind, 'subscriptions');
     assert.equal(exported.subscriptions.groups.length, 15);
-    await dialog.locator('input[type=file]').setInputFiles({
+    const backup = {
       name: 'test.json',
       mimeType: 'application/json',
       buffer: Buffer.from(
@@ -153,8 +208,10 @@ for (const [i, id] of ids.entries()) {
           subscriptions: { groups: [{ name: '工具', ids: [ids[0], ids[3]] }] },
         }),
       ),
-    });
+    };
+    await dialog.locator('input[type=file]').setInputFiles(backup);
     await dialog.getByText('確認匯入').click();
+    await dialog.getByPlaceholder('搜尋頻道').waitFor();
     await dialog.getByRole('button', { name: '關閉' }).click();
     await page.reload();
     await side.getByText('工具', { exact: true }).waitFor();
@@ -192,6 +249,7 @@ for (const [i, id] of ids.entries()) {
       saved.filter((g) => ['戶外活動', '工具'].includes(g.name)).every((g) => g.ids.includes(ids[299])),
     );
     assert.deepEqual(errors, []);
+    await checkImportFailure(ctx, backup);
     console.log(
       'PASS Brave: 300 channels / 15 groups / 4500 videos, filter, navigation, count, bulk edit, settings, import and reload.',
     );

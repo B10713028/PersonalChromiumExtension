@@ -48,6 +48,19 @@ async function subscriptionData(redraw, notify, signal) {
     redraw();
     return persist(Object.fromEntries(keys.map((k) => [k, state[k]])));
   }
+  async function importGroups(incoming, replace) {
+    signal.throwIfAborted();
+    const groups = SubCore.mergeGroups(replace ? [] : state.groups, incoming);
+    const expanded = state.expanded.filter(
+      (key) => key === 'channels' || key === 'groups' || groups.some((g) => g.id === key),
+    );
+    // Keep the current groups visible until the entire import has been saved.
+    await local.set({ groups, expanded });
+    if (signal.aborted) return;
+    state.groups = groups;
+    state.expanded = expanded;
+    redraw();
+  }
   const allChannels = () =>
     unique([...state.channels.map((c) => c.id), ...state.groups.flatMap((g) => g.ids)]);
   const channelLabel = (id) => state.channels.find((c) => c.id === id)?.name || cache[id]?.name || id;
@@ -184,6 +197,7 @@ async function subscriptionData(redraw, notify, signal) {
     cache,
     ...streams,
     save,
+    importGroups,
     sync,
     refresh,
     tick,

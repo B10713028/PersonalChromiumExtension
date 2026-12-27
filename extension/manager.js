@@ -1,6 +1,6 @@
 function subscriptionManager(api, signal) {
   const { el, btn, tool, input, checkbox, select, draggable, surface } = SubUI;
-  const { makeGroup, assign, move, parseBackup, mergeGroups } = SubCore;
+  const { makeGroup, assign, move, parseBackup } = SubCore;
   const { state, save, notify, names, sections, channelLabel, allChannels } = api;
   const { box, host } = surface('panel');
   document.body.append(host);
@@ -229,7 +229,9 @@ function subscriptionManager(api, signal) {
       if (!f) return;
       try {
         if (f.size > 16 * 1024 * 1024) throw Error('備份超過 16 MB，請檢查檔案。');
-        const data = JSON.parse((await f.text()).replace(/^\uFEFF/, ''));
+        const text = await f.text();
+        if (file.files[0] !== f) return;
+        const data = JSON.parse(text.replace(/^\uFEFF/, ''));
         if (SubCore.backupKind(data) !== 'subscriptions')
           throw Error('請在個人工具箱的「匯入與備份」使用完整備份，這裡只接受訂閱群組備份。');
         const { groups, missing, invalid } = parseBackup(data, state.channels);
@@ -262,25 +264,33 @@ function subscriptionManager(api, signal) {
           for (const value of [...missing, ...invalid]) details.append(el('div', '', value));
           preview.append(details);
         }
-        preview.append(
-          mode,
-          btn(
-            '確認匯入',
-            () => {
-              if (mode.value === 'replace' && !confirm('確定取代所有群組？建議先匯出原有備份。')) return;
-              state.groups = mergeGroups(mode.value === 'replace' ? [] : state.groups, groups);
-              state.expanded = state.expanded.filter(
-                (key) => key === 'channels' || key === 'groups' || state.groups.some((g) => g.id === key),
-              );
-              save('groups', 'expanded');
-              open('edit');
-              notify('群組已匯入');
-            },
-            null,
-            'primary',
-          ),
-        );
+        const error = el('p', 'warn');
+        error.hidden = true;
+        const submit = btn('確認匯入', run, null, 'primary');
+        async function run() {
+          const replace = mode.value === 'replace';
+          if (replace && !confirm('確定取代所有群組？建議先匯出原有備份。')) return;
+          file.disabled = mode.disabled = submit.disabled = true;
+          error.hidden = true;
+          try {
+            await api.importGroups(groups, replace);
+          } catch {
+            const message = '匯入失敗，原有群組未變更。請檢查可用空間後重試。';
+            if (modal.open && submit.isConnected) {
+              error.textContent = message;
+              error.hidden = false;
+            } else notify(message);
+            return;
+          } finally {
+            file.disabled = mode.disabled = submit.disabled = false;
+          }
+          if (signal.aborted) return;
+          if (modal.open && submit.isConnected) open('edit');
+          notify('群組已匯入');
+        }
+        preview.append(mode, error, submit);
       } catch (e) {
+        if (file.files[0] !== f) return;
         preview.append(
           el('p', 'warn', e instanceof SyntaxError ? 'JSON 格式錯誤，沒有變更資料。' : e.message),
         );
