@@ -47,7 +47,7 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
       if (url.hostname.endsWith('.example'))
         return r.fulfill({
           contentType: 'text/html',
-          body: '<title>Research ' + url.pathname + '</title><main>test</main>',
+          body: '<title>Research ' + url.pathname + '</title><main>test</main><textarea></textarea>',
         });
       return r.abort();
     });
@@ -79,14 +79,10 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     await menu('儲存設定');
     await wait(async () => (await send('list')).settings.skipPinned);
     const mainId = await desk.evaluate(async () => (await chrome.windows.getCurrent()).id);
-    const ids = await desk.evaluate(async () => {
+    const article = 'https://docs.example/a?lesson=demo#part1';
+    const ids = await desk.evaluate(async (article) => {
       const create = await chrome.windows.create({
-        url: [
-          'https://docs.example/a',
-          'https://docs.example/b',
-          'https://keep.example/c',
-          'https://pin.example/d',
-        ],
+        url: [article, 'https://docs.example/b', 'https://keep.example/c', 'https://pin.example/d'],
       });
       const tabs = await chrome.tabs.query({ windowId: create.id });
       const groupId = await chrome.tabs.group({
@@ -96,13 +92,35 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
       await chrome.tabGroups.update(groupId, { title: 'Project', color: 'blue' });
       await chrome.tabs.update(tabs[3].id, { pinned: true });
       return { windowId: create.id, tabId: tabs[0].id };
-    });
+    }, article);
     const windowTabs = () => desk.evaluate((w) => chrome.tabs.query({ windowId: w }), ids.windowId);
     await wait(async () => (await windowTabs()).every((t) => t.url.startsWith('https:') && !t.pendingUrl));
+    await wait(() => ctx.pages().some((p) => p.url() === article));
+    const draft = ctx.pages().find((p) => p.url() === article);
+    await draft.locator('textarea').fill('未送出的測試草稿');
+    // Simulate a rejected storage write before letting the real capture proceed.
+    await worker.evaluate(() => {
+      self.originalCommit = Vault.commit;
+      Vault.commit = async () => {
+        throw Error('Simulated save failure');
+      };
+    });
+    try {
+      await assert.rejects(send('capture', { ...ids, scope: 'one' }), /Simulated save failure/);
+      assert.equal((await get()).groups.length, 0);
+      assert.equal((await windowTabs()).length, 4);
+      assert.equal(await draft.locator('textarea').inputValue(), '未送出的測試草稿');
+    } finally {
+      await worker.evaluate(() => {
+        Vault.commit = self.originalCommit;
+        delete self.originalCommit;
+      });
+    }
     const captured = await send('capture', { ...ids, scope: 'all', name: '研究資料' });
     assert.equal(captured.count, 2);
     assert.equal(captured.skipped, 2);
     assert.equal((await windowTabs()).length, 2);
+    await wait(() => draft.isClosed());
     await desk.bringToFront();
     await menu('分頁管理');
     await desk.locator('.saved').first().waitFor();
@@ -134,6 +152,10 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
       ),
     );
     assert.equal((await get()).groups.length, 1);
+    await wait(() => ctx.pages().some((p) => p.url() === article));
+    const reopened = ctx.pages().find((p) => p.url() === article);
+    assert.equal(await reopened.locator('textarea').inputValue(), '');
+    console.log('PASS rejected save leaves draft open, successful restore reopens URL without form data');
     const nativeGroups = await desk.evaluate(() => chrome.tabGroups.query({ title: 'Project' }));
     assert.ok(nativeGroups.some((n) => n.color === 'blue'));
     await desk.bringToFront();
@@ -316,9 +338,17 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     const download = desk.waitForEvent('download');
     await menu('匯出 JSON');
     const f = await download;
-    assert.deepEqual(
-      JSON.parse(require('node:fs').readFileSync(await f.path(), 'utf8')).tabs.groups,
-      all.tabs.groups,
+    const downloaded = JSON.parse(require('node:fs').readFileSync(await f.path(), 'utf8'));
+    assert.deepEqual(downloaded.tabs.groups, all.tabs.groups);
+    assert.ok(downloaded.tabs.groups.some((g) => g.tabs.some((t) => t.url === article)));
+    assert.deepEqual(downloaded.notes, all.notes);
+    assert.deepEqual(downloaded.subscriptions, all.subscriptions);
+    assert.ok(!JSON.stringify(downloaded).includes('未送出的測試草稿'));
+    const subscriptions = await send('export', { kind: 'subscriptions' });
+    assert.deepEqual(subscriptions.subscriptions, all.subscriptions);
+    for (const key of ['tabs', 'notes', 'settings']) assert.ok(!(key in subscriptions));
+    console.log(
+      'PASS full JSON includes URL parameters, notes and groups, subscription export excludes tabs and notes',
     );
     await fixture(all);
     await shot(desk, 'backup');
@@ -342,13 +372,21 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
       }),
     );
     assert.equal((await send('notes')).length, 3);
+    const original = await send('export', { kind: 'all' });
+    const invalid = structuredClone(original);
+    invalid.tabs.groups[0].tabs.push({ url: 'not a URL' });
+    invalid.notes = [];
+    invalid.subscriptions.groups = [];
+    await assert.rejects(send('import', { raw: invalid, mode: 'replace' }), /無效項目/);
+    const unchanged = await send('export', { kind: 'all' });
+    for (const part of ['tabs', 'notes', 'subscriptions', 'settings', 'sidebar'])
+      assert.deepEqual(unchanged[part], original[part]);
+    console.log('PASS rejected replacement preserves all five backup sections');
     await worker.evaluate(() => {
-      const original = self.fetch;
       self.lookups = [];
       self.fetch = async (url, init) => {
-        const target = new URL(url);
-        if (target.pathname !== '/oembed') return original(url, init);
-        self.lookups.push([target.searchParams.get('url'), init.credentials]);
+        const req = new Request(url, init);
+        self.lookups.push([req.url, req.method, req.credentials, req.body === null, [...req.headers]]);
         return Response.json({ title: '補回的影片標題' });
       };
     });
@@ -361,7 +399,11 @@ const dir = process.env.EXT_DIR || path.resolve(__dirname, '../extension');
     await menu('分頁管理');
     await menu('影片筆記');
     await desk.getByText('補回的影片標題', { exact: true }).waitFor();
-    assert.deepEqual(await worker.evaluate(() => self.lookups), [[yt + '/watch?v=00000000003', 'omit']]);
+    const lookup = new URL('/oembed', yt);
+    lookup.searchParams.set('format', 'json');
+    lookup.searchParams.set('url', yt + '/watch?v=00000000003');
+    assert.deepEqual(await worker.evaluate(() => self.lookups), [[lookup.href, 'GET', 'omit', true, []]]);
+    console.log('PASS title lookup uses video URL and format without credentials, body or custom headers');
     await desk.getByRole('button', { name: '刪除筆記' }).last().click();
     await menu('確認刪除');
     await wait(async () => (await send('notes')).length === 2);
