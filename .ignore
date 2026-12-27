@@ -1,0 +1,20 @@
+# 讓 Codex 搜尋 Resourse 和子資料夾中的圖片，其他檔案仍排除在搜尋結果外。
+!/Resourse/
+/Resourse/**
+!/Resourse/**/
+
+# 副檔名不分大小寫
+!/Resourse/**/*.[pP][nN][gG]
+!/Resourse/**/*.[jJ][pP][gG]
+!/Resourse/**/*.[jJ][pP][eE][gG]
+!/Resourse/**/*.[jJ][fF][iI][fF]
+!/Resourse/**/*.[wW][eE][bB][pP]
+!/Resourse/**/*.[gG][iI][fF]
+!/Resourse/**/*.[bB][mM][pP]
+!/Resourse/**/*.[sS][vV][gG]
+!/Resourse/**/*.[iI][cC][oO]
+!/Resourse/**/*.[aA][vV][iI][fF]
+!/Resourse/**/*.[tT][iI][fF]
+!/Resourse/**/*.[tT][iI][fF][fF]
+!/Resourse/**/*.[hH][eE][iI][cC]
+!/Resourse/**/*.[hH][eE][iI][fF]
