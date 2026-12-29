@@ -14,7 +14,6 @@ async function subscriptionData(redraw, notify, signal) {
     syncing,
     running = false,
     refreshTimer;
-  const streams = subscriptionLive(state, redraw, persist, signal);
   function set(key, value) {
     if (params.includes(key)) state[key] = value ?? defaults()[key];
     if (key.startsWith('feed:')) cache[key.slice(5)] = value;
@@ -23,16 +22,20 @@ async function subscriptionData(redraw, notify, signal) {
   }
   const stored = await local.get(null);
   if (signal.aborted) return;
+  const durations = subscriptionDurations(stored, signal);
+  const streams = subscriptionLive(state, redraw, persist, signal, durations.remember);
   for (const [key, val] of Object.entries(stored)) set(key, val);
   function onStorage(changes, area) {
     if (signal.aborted || area !== 'local') return;
-    for (const [key, change] of Object.entries(changes)) set(key, change.newValue);
+    const keys = Object.keys(changes).filter((key) => !durations.update(key, changes[key].newValue));
+    if (!keys.length) return;
+    for (const key of keys) set(key, changes[key].newValue);
     if (changes.groups || changes.channels) {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(tick, 350);
     }
-    if (changes.streamScan && Object.keys(changes).length === 1 && location.hash !== '#my-subs/live') return;
-    redraw(Object.keys(changes).every((key) => key.startsWith('feed:')));
+    if (changes.streamScan && keys.length === 1 && location.hash !== '#my-subs/live') return;
+    redraw(keys.every((key) => key.startsWith('feed:')));
   }
   chrome.storage.onChanged.addListener(onStorage);
   signal.addEventListener('abort', () => {
@@ -195,6 +198,7 @@ async function subscriptionData(redraw, notify, signal) {
   return {
     state,
     cache,
+    durations,
     ...streams,
     save,
     importGroups,

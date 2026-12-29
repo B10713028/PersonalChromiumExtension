@@ -322,6 +322,7 @@ async function startSubscriptions(signal) {
   function updateGrid(grid, videos) {
     const existing = new Map([...grid.children].map((node) => [node.dataset.id, node]));
     const visible = videos.slice(0, count);
+    data.durations.remember(visible);
     const wanted = new Set(visible.map((v) => v.id));
     for (const [id, node] of existing) if (!wanted.has(id)) node.remove();
     let next = grid.firstElementChild;
@@ -330,6 +331,7 @@ async function startSubscriptions(signal) {
       if (node !== next) grid.insertBefore(node, next);
       next = node.nextElementSibling;
     }
+    data.durations.sync(grid);
   }
 
   // Keep the first visible row at the same height, including the final update.

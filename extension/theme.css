@@ -461,7 +461,8 @@ small a {
   overflow-wrap: anywhere;
   font-size: 14px;
 }
-.type {
+.type,
+.duration {
   position: absolute;
   bottom: 8px;
   right: 8px;
@@ -470,6 +471,13 @@ small a {
   color: white;
   border-radius: 5px;
   font-size: 12px;
+}
+.duration {
+  font-variant-numeric: tabular-nums;
+}
+.type:not(.live) {
+  left: 8px;
+  right: auto;
 }
 .type.live {
   background: #cb1228;

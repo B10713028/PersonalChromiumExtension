@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "個人工具箱",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "收藏與還原分頁、整理 YouTube 訂閱，並在影片旁記下筆記。",
   "incognito": "not_allowed",
   "permissions": ["storage", "tabs", "tabGroups", "contextMenus", "favicon", "unlimitedStorage"],
@@ -37,6 +37,7 @@
         "manager.js",
         "quick-add.js",
         "live.js",
+        "durations.js",
         "data.js",
         "app.js",
         "mount-note.js",

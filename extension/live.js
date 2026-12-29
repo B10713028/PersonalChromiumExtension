@@ -49,7 +49,7 @@ function mergeStreams(live, cards, { source, channel, now = Date.now(), subscrib
   live.items = [...items.values()];
 }
 
-function subscriptionLive(state, redraw, persist, signal) {
+function subscriptionLive(state, redraw, persist, signal, rememberDurations) {
   const minute = 60000,
     period = 30 * minute;
   const live = { items: [], status: {}, at: 0, problem: '' };
@@ -153,6 +153,7 @@ function subscriptionLive(state, redraw, persist, signal) {
           }
           scan.checks[id] = { at: checkedAt, failed: !!error };
           if (error) continue;
+          rememberDurations(cards);
           if (!cards.some((v) => v.kind === 'live') && !live.items.some((v) => v.channel === id)) continue;
           mergeStreams(
             live,
@@ -183,6 +184,7 @@ function subscriptionLive(state, redraw, persist, signal) {
       try {
         const cards = SubYT.feedCards(await SubYT.page('/feed/subscriptions', signal));
         if (!cards.length) throw Error('沒有讀到影片');
+        rememberDurations(cards);
         mergeStreams(live, cards, { source: 'feed', subscribed: ids });
       } catch (error) {
         if (error.retryAt) scan.pausedUntil = error.retryAt;
@@ -210,7 +212,9 @@ function subscriptionLive(state, redraw, persist, signal) {
   }
   function observeSubscriptions() {
     if (location.pathname !== '/feed/subscriptions') return;
-    const cards = SubYT.visibleStreams();
+    const rows = SubYT.visibleCards();
+    rememberDurations(rows);
+    const cards = rows.filter((c) => c.kind !== 'video');
     if (
       !cards.some(
         (c) =>
@@ -241,6 +245,7 @@ function subscriptionLive(state, redraw, persist, signal) {
       return;
     }
     locked(async () => {
+      rememberDurations(cards);
       mergeStreams(live, cards, { channel, subscribed: subscribed() });
       await persist({ live });
     });

@@ -11,17 +11,19 @@ const SubYT = (() => {
     if (!obj.contents) throw Error('YouTube 沒有傳回訂閱內容，請確認登入狀態。');
     return obj.contents;
   }
+  function checkLimit(r) {
+    if (r.status !== 429) return;
+    const hint = r.headers.get('Retry-After');
+    const retry = Number(hint) ? Date.now() + Number(hint) * 1000 : Date.parse(hint);
+    throw Object.assign(Error('請求過於頻繁'), { retryAt: Math.max(Date.now() + 300000, retry || 0) });
+  }
   async function page(path, signal) {
     const r = await fetch(path, {
       credentials: 'same-origin',
       cache: 'no-store',
       signal: AbortSignal.any([signal, AbortSignal.timeout(16000)]),
     });
-    if (r.status === 429) {
-      const hint = r.headers.get('Retry-After');
-      const retry = Number(hint) ? Date.now() + Number(hint) * 1000 : Date.parse(hint);
-      throw Object.assign(Error('請求過於頻繁'), { retryAt: Math.max(Date.now() + 300000, retry || 0) });
-    }
+    checkLimit(r);
     if (!r.ok || new URL(r.url).pathname !== path) throw Error('無法讀取訂閱頁，請檢查登入狀態。');
     return initial(await r.text());
   }
@@ -30,6 +32,47 @@ const SubYT = (() => {
     for (const child of Object.values(value)) visit(child, fn);
   }
   const text = (t) => t?.content || t?.simpleText || t?.runs?.map((r) => r.text).join('') || '';
+  function seconds(value) {
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  }
+  function durationFrom(labels) {
+    for (const label of labels) {
+      if (typeof label !== 'string') continue;
+      const m = /^(?:(\d+):)?(\d{1,2}):([0-5]\d)$/.exec(label.trim());
+      if (!m || (m[1] && Number(m[2]) >= 60)) continue;
+      const n = seconds(Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]));
+      if (n) return n;
+    }
+  }
+  function formatDuration(n) {
+    if (!seconds(n)) return '';
+    const pad = (part) => String(part).padStart(2, '0');
+    const minutes = Math.floor(n / 60);
+    const prefix = minutes >= 60 ? Math.floor(minutes / 60) + ':' + pad(minutes % 60) : minutes;
+    return prefix + ':' + pad(n % 60);
+  }
+  async function videoDuration(id, signal) {
+    if (!videoId.test(id)) return;
+    const response = await fetch('/watch?v=' + id, {
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    });
+    checkLimit(response);
+    if (!response.ok) return;
+    const match = /ytInitialPlayerResponse\s*=\s*(\{.*?\})\s*;\s*(?:<\/script>|var\s|$)/s.exec(
+      await response.text(),
+    );
+    if (!match) return;
+    const player = JSON.parse(match[1]);
+    const details = player.videoDetails;
+    const meta = player.microformat?.playerMicroformatRenderer;
+    if (details?.videoId !== id || details.isLive || details.isUpcoming || meta?.liveBroadcastDetails?.isLiveNow)
+      return;
+    return seconds(details.lengthSeconds ?? meta?.lengthSeconds);
+  }
   function avatarUrl(raw) {
     if (typeof raw !== 'string' || raw.length > 2048) return '';
     try {
@@ -98,12 +141,14 @@ const SubYT = (() => {
         time = Date.parse(value('published'));
       if (!videoId.test(key) || !Number.isFinite(time) || value('yt:channelId') !== id) continue;
       const url = e.querySelector('link[rel="alternate"]')?.getAttribute('href') || '';
+      const duration = seconds(e.getElementsByTagName('media:content')[0]?.getAttribute('duration'));
       items.push({
         id: key,
         channel: id,
         title: value('title') || key,
         time,
         kind: url.includes('/shorts/') ? 'short' : 'video',
+        ...(duration && { duration }),
       });
     }
     if (!items.length && doc.querySelector('entry')) throw Error('頻道動態格式已變更');
@@ -161,7 +206,10 @@ const SubYT = (() => {
       let kind = kindFrom(labels.join(' · '), styles.join(' '), streamTab);
       if (kind !== 'upcoming' && badges.some((b) => /^(直播|直播中|正在直播|LIVE|LIVE NOW)$/i.test(b)))
         kind = 'live';
-      cards.set(id, { id, title, kind, channel, name: name || '', time: 0 });
+      const duration =
+        kind !== 'live' && kind !== 'upcoming' &&
+        (seconds(v.lengthSeconds) || durationFrom([text(v.lengthText), ...badges]));
+      cards.set(id, { id, title, kind, channel, name: name || '', time: 0, ...(duration && { duration }) });
       return false;
     });
     return [...cards.values()];
@@ -236,7 +284,7 @@ const SubYT = (() => {
   }
   // YouTube may append cards after the initial page. Keep any extra stream badges
   // the user sees, including those below the first batch of subscriptions.
-  function visibleStreams() {
+  function visibleCards() {
     const result = new Map();
     const selector =
       'ytd-browse:not([hidden]) :is(ytd-rich-item-renderer,ytd-grid-video-renderer,ytd-video-renderer)';
@@ -255,16 +303,20 @@ const SubYT = (() => {
       const meta = row.querySelector('yt-content-metadata-view-model,#metadata-line')?.textContent || '';
       const marker = labels.some((n) => /^(直播|直播中|LIVE)$/i.test(n.textContent.trim())) ? 'LIVE' : '';
       const kind = kindFrom(labels.map((n) => n.textContent).join(' ') + meta, marker);
-      if (kind === 'video') continue;
+      const duration =
+        kind !== 'live' && kind !== 'upcoming' && durationFrom(labels.map((n) => n.textContent));
+      if (kind === 'video' && !duration) continue;
       const name =
         row.querySelector('a[href^="/@"], a[href^="/channel/"], ytd-channel-name')?.textContent.trim() || '';
-      result.set(id, { id, title, name, kind, time: 0 });
+      result.set(id, { id, title, name, kind, time: 0, ...(duration && { duration }) });
     }
     return [...result.values()];
   }
   return {
     initial,
     page,
+    videoDuration,
+    formatDuration,
     channelList,
     mergeChannel,
     avatarUrl,
@@ -273,7 +325,7 @@ const SubYT = (() => {
     channelStreams,
     guideLive,
     visibleChannels,
-    visibleStreams,
+    visibleCards,
     kindFrom,
   };
 })();

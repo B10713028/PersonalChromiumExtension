@@ -27,7 +27,7 @@ async function checkImportFailure(ctx, backup) {
   page.setDefaultTimeout(4000);
   await page.route('https://import.example/', (r) => r.fulfill({ contentType: 'text/html', body: '<body>' }));
   await page.goto('https://import.example/');
-  for (const name of ['core', 'ui', 'youtube', 'live', 'data', 'manager'])
+  for (const name of ['core', 'ui', 'youtube', 'live', 'durations', 'data', 'manager'])
     await page.addScriptTag({ path: path.join(dir, name + '.js') });
   await page.evaluate(async () => {
     window.messages = [];

@@ -95,8 +95,34 @@ test('distinguish on air, scheduled, replay, and ordinary videos', () => {
     yt.feedCards(cards).map((v) => v.kind),
     ['live', 'upcoming', 'replay', 'video'],
   );
+  assert.equal(yt.feedCards(cards)[3].duration, 344);
   assert.equal(yt.kindFrom('300 watching now', ''), 'live');
   assert.equal(yt.kindFrom('Scheduled for 6pm', ''), 'upcoming');
+});
+test('only positive, complete duration labels produce thumbnail times', () => {
+  const card = (text, badgeStyle = 'DEFAULT') => ({
+    lockupViewModel: {
+      contentId: clip(1).id,
+      metadata: { lockupMetadataViewModel: { title: { content: 'Trailer 1:23' } } },
+      badge: { thumbnailBadgeViewModel: { text, badgeStyle } },
+    },
+  });
+  const replay = yt.feedCards(card('8:11:13'), true)[0];
+  assert.equal(replay.duration, 29473);
+  assert.equal(yt.formatDuration(replay.duration), '8:11:13');
+  for (const label of ['0:00', '1:70', '1:61:01', 'LIVE', 'Starts at 4:30'])
+    assert.equal(yt.feedCards(card(label))[0].duration, undefined);
+  for (const style of ['LIVE', 'UPCOMING'])
+    assert.equal(yt.feedCards(card('5:55', style))[0].duration, undefined);
+  const gridVideoRenderer = {
+    videoId: clip(2).id,
+    title: { simpleText: 'Short' },
+    lengthText: { runs: [{ text: '0:09' }] },
+  };
+  assert.equal(yt.feedCards({ gridVideoRenderer })[0].duration, 9);
+  assert.deepEqual([undefined, 0, -1, 9, 60, 3599, 3600, 90002].map(yt.formatDuration), [
+    '', '', '', '0:09', '1:00', '59:59', '1:00:00', '25:00:02',
+  ]);
 });
 test('channel check trusts the selected Streams tab, not Home recommendations or titles', () => {
   const tab = {
